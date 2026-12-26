@@ -425,6 +425,8 @@ def _assert_edge_hardening(base_url: str):
 
 
 def test_server_rate_limiter_and_proxy_ip_extraction():
+    pytest.importorskip("fastapi")
+    pytest.importorskip("psycopg")
     spec = importlib.util.spec_from_file_location("pg_server_mod", PG_DIR / "app" / "server.py")
     srv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(srv)

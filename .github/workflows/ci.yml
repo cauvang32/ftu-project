@@ -26,7 +26,7 @@ jobs:
       - name: Create venv & install test dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install --upgrade pip pytest httpx pyyaml
+          .venv/bin/pip install --upgrade pip pytest httpx pyyaml -r server-postgres/app/requirements.txt
 
       - name: Run 32-case Local SQLite CLI self-test
         run: .venv/bin/python local-sqlite/ftu_qc_mac_x86.py --test
@@ -61,7 +61,7 @@ jobs:
       - name: Create venv & install test + PostgreSQL dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install --upgrade pip pytest httpx pyyaml "psycopg[binary]>=3.2.0" "redis>=5.0.0"
+          .venv/bin/pip install --upgrade pip pytest httpx pyyaml -r server-postgres/app/requirements.txt
 
       - name: Boot PostgreSQL + FastAPI Docker Compose stack
         working-directory: server-postgres
