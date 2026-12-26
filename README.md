@@ -4,11 +4,11 @@
 ![Schema](https://img.shields.io/badge/Schema-3NF%20(20%20Base%20%2B%201%20Extension)-9e1b32)
 ![macOS](https://img.shields.io/badge/macOS-Universal2%20(x86__64%20%2B%20arm64)-137333)
 ![Windows](https://img.shields.io/badge/Windows-x86__64%20(windows--2025)-0078D4)
-![Tests](https://img.shields.io/badge/Verified-32%2F32%20Checks%20%26%2012%2F12%20Pytest-137333)
+![Tests](https://img.shields.io/badge/Verified-32%2F32%20Checks%20%26%2014%2F14%20Pytest-137333)
 
 Hệ thống cơ sở dữ liệu chuẩn **3NF** thiết kế theo kiến trúc **Dual-Engine (1 Lõi Nghiệp vụ — 2 Bản Triển khai)** cho **Phòng Quản lý chất lượng và Tuân thủ (`QC`)**, Trường Đại học Ngoại thương (FTU — Đồ án TINE313).
 
-Toàn bộ lược đồ, ràng buộc toàn vẹn, 4 Trigger nghiệp vụ, 2 View, 14 truy vấn (`OP-01..08`, `Q-01..06`), bộ mở rộng an toàn Mảng 5 (`migration_001_complaints.sql`) và giao diện Web SPA 4 tab hoạt động **100% offline** (không CDN) đều được đồng bộ tuyệt đối giữa 2 engine:
+Toàn bộ lược đồ, ràng buộc toàn vẹn, 4 Trigger nghiệp vụ, 2 View, 14 truy vấn (`OP-01..08`, `Q-01..06`), bộ mở rộng an toàn Mảng 5 (`migration_001_complaints.sql`) và giao diện Web Workspace 4 khu vực hoạt động **100% offline** (Sidebar điều hướng, bảng lệnh `Ctrl+K`, lược đồ ERD trực quan theo tầng, SQL highlighting & xuất CSV, 0 CDN) đều được đồng bộ tuyệt đối giữa 2 engine:
 1. **Bản Server (`server-postgres/`):** PostgreSQL 17 + Redis 7 (cache & rate limit) + FastAPI + `psycopg` v3 + Docker Compose + OpenAPI (`/docs`).
 2. **Bản Local 1-File (`local-sqlite/ftu_qc_mac_x86.py`):** 100% Python Standard Library + SQLite 3 (0 thư viện ngoài), có thể đóng gói thành **1 file nhị phân macOS `universal2` duy nhất** chạy được trên cả Intel (`x86_64`) lẫn Apple Silicon (`arm64`).
 
