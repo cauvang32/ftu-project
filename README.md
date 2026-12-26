@@ -5,6 +5,7 @@
 ![macOS](https://img.shields.io/badge/macOS-Universal2%20(x86__64%20%2B%20arm64)-137333)
 ![Windows](https://img.shields.io/badge/Windows-x86__64%20(windows--2025)-0078D4)
 ![Tests](https://img.shields.io/badge/Verified-32%2F32%20Checks%20%26%2014%2F14%20Pytest-137333)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
 Hệ thống cơ sở dữ liệu chuẩn **3NF** thiết kế theo kiến trúc **Dual-Engine (1 Lõi Nghiệp vụ — 2 Bản Triển khai)** cho **Phòng Quản lý chất lượng và Tuân thủ (`QC`)**, Trường Đại học Ngoại thương (FTU — Đồ án TINE313).
 
@@ -257,3 +258,9 @@ ftu-project/
 
 - **Lỗi `permission denied` với `/var/run/docker.sock` trên Ubuntu dù đã thuộc nhóm `docker`:** chạy `newgrp docker` (hoặc đăng xuất/đăng nhập lại) hoặc chạy qua `sg docker -c "docker compose ..."`.
 - **macOS Gatekeeper chặn binary:** chạy `xattr -d com.apple.quarantine ./ftu-qc-demo-macos-universal2 && chmod +x ./ftu-qc-demo-macos-universal2`.
+
+---
+
+## Giấy phép (License)
+
+Dự án được phát hành theo giấy phép **MIT License** — xem chi tiết tại [`LICENSE`](LICENSE).
