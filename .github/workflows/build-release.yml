@@ -1,4 +1,4 @@
-name: Build macOS Universal2 Single Binary (x86_64 + arm64)
+name: Build & Release — macOS Universal2 + Windows x86_64
 
 on:
   workflow_dispatch:
@@ -6,24 +6,26 @@ on:
     branches: [main, master]
     paths:
       - "local-sqlite/**"
-      - ".github/workflows/build-macos-universal.yml"
+      - ".github/workflows/build-release.yml"
     tags:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-universal2:
-    name: Build Universal2 Binary on Apple Silicon (macos-15)
+  build-macos-universal2:
+    name: Build macOS Universal2 Binary (macos-15)
     runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install official Python.org Universal2 (x86_64 + arm64) 3.12.10
         run: |
-          curl -fSL -o /tmp/python-universal2.pkg \
+          curl --proto '=https' --tlsv1.2 -fSL -o /tmp/python-universal2.pkg \
             https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
           sudo installer -pkg /tmp/python-universal2.pkg -target /
           rm -f /tmp/python-universal2.pkg
@@ -68,10 +70,10 @@ jobs:
       - name: Package universal2 binary & SHA256 checksum
         run: |
           cp dist/ftu-qc-demo dist/ftu-qc-demo-macos-universal2
-          shasum -a 256 dist/ftu-qc-demo-macos-universal2 > dist/ftu-qc-demo-macos-universal2.sha256
+          (cd dist && shasum -a 256 ftu-qc-demo-macos-universal2 > ftu-qc-demo-macos-universal2.sha256)
           cat dist/ftu-qc-demo-macos-universal2.sha256
 
-      - name: Upload Universal2 Binary Artifact
+      - name: Upload macOS Universal2 Binary Artifact
         uses: actions/upload-artifact@v7
         with:
           name: ftu-qc-demo-macos-universal2
@@ -79,12 +81,12 @@ jobs:
             dist/ftu-qc-demo-macos-universal2
             dist/ftu-qc-demo-macos-universal2.sha256
 
-  verify-intel-x86_64:
+  verify-macos-intel:
     name: Verify x86_64 Slice on Intel Runner (macos-15-intel)
-    needs: build-universal2
+    needs: build-macos-universal2
     runs-on: macos-15-intel
     steps:
-      - name: Download Universal2 Binary Artifact
+      - name: Download macOS Universal2 Binary Artifact
         uses: actions/download-artifact@v8
         with:
           name: ftu-qc-demo-macos-universal2
@@ -95,26 +97,79 @@ jobs:
           echo "Runner arch: $(uname -m)"
           test "$(uname -m)" = "x86_64"
           chmod +x dist/ftu-qc-demo-macos-universal2
-          shasum -a 256 -c dist/ftu-qc-demo-macos-universal2.sha256
+          (cd dist && shasum -a 256 -c ftu-qc-demo-macos-universal2.sha256)
           lipo -archs dist/ftu-qc-demo-macos-universal2
           ./dist/ftu-qc-demo-macos-universal2 --test
 
-  release:
-    name: Publish GitHub Release (Universal2 Binary + Server ZIP)
-    needs: [build-universal2, verify-intel-x86_64]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+  build-windows-x64:
+    name: Build Windows x86_64 Binary (windows-2025)
+    runs-on: windows-2025
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Download Universal2 Binary Artifact
+      - name: Set up Python 3.12 (x64)
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Enable Windows Long Paths & Build single .exe via PyInstaller
+        shell: pwsh
+        run: |
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force | Out-Null
+          python -m pip install --upgrade pip pyinstaller
+          pyinstaller `
+            --noconfirm `
+            --clean `
+            --onefile `
+            --name ftu-qc-demo-windows-x64 `
+            local-sqlite/ftu_qc_mac_x86.py
+
+      - name: Smoke-test Windows x64 binary (32 checks + SHA256)
+        shell: pwsh
+        run: |
+          .\dist\ftu-qc-demo-windows-x64.exe --test
+          $hash = (Get-FileHash .\dist\ftu-qc-demo-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ftu-qc-demo-windows-x64.exe" | Out-File -Encoding ascii .\dist\ftu-qc-demo-windows-x64.exe.sha256
+          Get-Content .\dist\ftu-qc-demo-windows-x64.exe.sha256
+
+      - name: Upload Windows x64 Binary Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ftu-qc-demo-windows-x64
+          path: |
+            dist/ftu-qc-demo-windows-x64.exe
+            dist/ftu-qc-demo-windows-x64.exe.sha256
+
+  release:
+    name: Publish GitHub Release (macOS + Windows x64 + Server ZIP)
+    needs: [build-macos-universal2, verify-macos-intel, build-windows-x64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download macOS Universal2 Artifact
         uses: actions/download-artifact@v8
         with:
           name: ftu-qc-demo-macos-universal2
           path: dist
 
-      - name: Build clean ftu-qc-postgres-server.zip
+      - name: Download Windows x64 Artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ftu-qc-demo-windows-x64
+          path: dist
+
+      - name: Build clean ftu-qc-postgres-server.zip & SHA256
         run: |
           python3 -c '
           import os, zipfile
@@ -129,6 +184,7 @@ jobs:
                       rel = os.path.relpath(full, root)
                       zf.write(full, os.path.join("ftu-qc-postgres-server", rel))
           '
+          (cd dist && sha256sum ftu-qc-postgres-server.zip > ftu-qc-postgres-server.zip.sha256)
           ls -lh dist/
 
       - name: Create GitHub Release
@@ -137,4 +193,7 @@ jobs:
           files: |
             dist/ftu-qc-demo-macos-universal2
             dist/ftu-qc-demo-macos-universal2.sha256
+            dist/ftu-qc-demo-windows-x64.exe
+            dist/ftu-qc-demo-windows-x64.exe.sha256
             dist/ftu-qc-postgres-server.zip
+            dist/ftu-qc-postgres-server.zip.sha256

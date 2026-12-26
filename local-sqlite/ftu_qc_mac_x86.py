@@ -41,8 +41,10 @@ MAX_BODY_BYTES = 65536
 LOOKUP_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 QUERY_CODE_RE = re.compile(r"^(OP|Q)-\d{2}$")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc\.php|phpinfo|phpmyadmin|adminer)|(\.(sql|bak|old|orig|swp))$)", re.IGNORECASE)
 DB_LOCK = threading.Lock()
-DEFAULT_DB = Path(__file__).resolve().with_name("ftu_qc_standalone.db")
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+DEFAULT_DB = BASE_DIR / "ftu_qc_standalone.db"
 
 SQL_CORE = r"""
 CREATE TABLE core_unit (
@@ -1363,8 +1365,10 @@ def get_conn(db_path: Path) -> sqlite3.Connection:
 
 
 def init_db(db_path: Path, reset: bool = False) -> None:
-    if reset and db_path.exists():
-        db_path.unlink()
+    if reset:
+        for p in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+            if p.exists():
+                p.unlink()
     if db_path.exists() and db_path.stat().st_size > 0:
         return
     conn = get_conn(db_path)
@@ -1561,6 +1565,12 @@ def make_handler(db_path: Path):
     class BadRequestError(Exception):
         pass
 
+    class UnsupportedMediaTypeError(Exception):
+        pass
+
+    class ForbiddenOriginError(Exception):
+        pass
+
     def _clean_text(val, name: str, max_len: int = 500) -> str:
         if not isinstance(val, str) or "\x00" in val:
             raise BadRequestError(f"{name} không hợp lệ.")
@@ -1628,6 +1638,24 @@ def make_handler(db_path: Path):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _origin_allowed(self) -> bool:
+            origin = (self.headers.get("Origin") or "").strip()
+            referer = (self.headers.get("Referer") or "").strip()
+            source = origin or referer
+            if not source:
+                return True
+            if source.lower() == "null":
+                return False
+            parsed = urllib.parse.urlparse(source)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                return False
+            raw_host = (self.headers.get("Host") or "").strip()
+            if raw_host.startswith("["):
+                eff_host = raw_host.split("]", 1)[0].lstrip("[").lower()
+            else:
+                eff_host = raw_host.split(":", 1)[0].lower()
+            return parsed.hostname.lower() == eff_host
+
         def _read_json(self) -> dict:
             raw_len = self.headers.get("Content-Length", "0") or "0"
             try:
@@ -1640,6 +1668,9 @@ def make_handler(db_path: Path):
                 raise PayloadTooLargeError("Payload quá lớn (tối đa 64 KB).")
             if length == 0:
                 return {}
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                raise UnsupportedMediaTypeError("Unsupported Media Type: expected application/json.")
             body = self.rfile.read(length).decode("utf-8", errors="strict")
             if not body.strip():
                 return {}
@@ -1650,6 +1681,19 @@ def make_handler(db_path: Path):
             if not isinstance(parsed, dict):
                 raise BadRequestError("Payload phải là JSON object.")
             return parsed
+
+        def _method_not_allowed(self):
+            req_id = self._req_id()
+            self._send_json(405, {"error": "Method not allowed", "request_id": req_id}, req_id)
+
+        def do_DELETE(self):
+            self._method_not_allowed()
+
+        def do_PUT(self):
+            self._method_not_allowed()
+
+        def do_PATCH(self):
+            self._method_not_allowed()
 
         def do_GET(self):
             req_id = self._req_id()
@@ -1662,6 +1706,9 @@ def make_handler(db_path: Path):
             parsed = urllib.parse.urlparse(self.path)
             path = self.path.split("?", 1)[0]
             qs = urllib.parse.parse_qs(parsed.query)
+
+            if PROBE_PATH_RE.search(path):
+                return self._send_json(404, {"error": "Not found", "request_id": req_id}, req_id)
 
             if path == "/":
                 return self._send_html(INDEX_HTML, req_id)
@@ -1827,8 +1874,12 @@ def make_handler(db_path: Path):
             req_id = self._req_id()
             try:
                 self._handle_post(req_id)
+            except ForbiddenOriginError as exc:
+                self._send_json(403, {"error": str(exc), "request_id": req_id}, req_id)
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"error": str(exc), "request_id": req_id}, req_id)
+            except UnsupportedMediaTypeError as exc:
+                self._send_json(415, {"error": str(exc), "request_id": req_id}, req_id)
             except BadRequestError as exc:
                 self._send_json(400, {"error": str(exc), "request_id": req_id}, req_id)
             except Exception:
@@ -1836,6 +1887,10 @@ def make_handler(db_path: Path):
 
         def _handle_post(self, req_id: str):
             path = self.path.split("?", 1)[0]
+            if PROBE_PATH_RE.search(path):
+                return self._send_json(404, {"error": "Not found", "request_id": req_id}, req_id)
+            if not self._origin_allowed():
+                raise ForbiddenOriginError("Forbidden: cross-origin request rejected.")
             data = self._read_json()
 
             if path == "/api/tests":
@@ -1986,6 +2041,12 @@ class ReusableThreadingTCPServer(socketserver.ThreadingMixIn, http.server.HTTPSe
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="FTU Phòng Quản lý chất lượng và Tuân thủ (TINE313) — Local 1-File SQLite App")
     parser.add_argument("--host", default="127.0.0.1", help="Host lắng nghe (mặc định 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8313, help="Cổng web (mặc định 8313)")

@@ -3,7 +3,7 @@
 ## 1. Tự động sinh Secrets & Khởi chạy an toàn
 ### A. Chế độ Production sau NPMplus + CrowdSec + Firewall Bouncer (Khuyến nghị)
 ```bash
-# 1. Tự động sinh POSTGRES_PASSWORD, ADMIN_API_KEY, APP_SECRET_KEY (chmod 600)
+# 1. Tự động sinh POSTGRES_PASSWORD, REDIS_PASSWORD, ADMIN_API_KEY, APP_SECRET_KEY (chmod 600)
 ./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
 
 # 2. Chạy kèm override không mở cổng ra host (NPMplus trỏ trực tiếp tới ftu-qc-web:8313)
@@ -23,6 +23,7 @@ docker compose up -d --build
 - **Giao diện Web Demo (4 tab offline):** `http://127.0.0.1:8313`
 - **Tài liệu OpenAPI (Swagger):** `http://127.0.0.1:8313/docs`
 - **PostgreSQL (chỉ bind `127.0.0.1`):** cổng `5432` (tự nạp `01_core.sql` → `05_seed.sql` khi khởi tạo volume mới)
+- **Redis 7 Cache & Rate Limiter (chỉ nội bộ Docker, 0 host port):** tự động cache phản hồi đọc (`X-Cache: HIT|MISS`, O(1) invalidation khi ghi) và rate limit sliding-window bằng Lua script (`REDIS_CACHE_TTL_SEC=30`).
 
 ## 2. Cấu hình NPMplus (Custom Nginx Configuration) & CrowdSec
 1. Trong **NPMplus → Proxy Hosts → Edit → Advanced → Custom Nginx Configuration**, dán toàn bộ nội dung file [`deploy/npmplus/proxy-host-custom.conf`](deploy/npmplus/proxy-host-custom.conf).

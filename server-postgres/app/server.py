@@ -5,9 +5,10 @@ ISO/IEC 27001:2022 & ISO/IEC 25010:2023 Security & Software Quality Controls:
   - A.8.2 / A.8.3 / A.8.5: Constant-time X-API-Key authentication (ADMIN_API_KEY),
     runtime auto-generation option (AUTO_GEN_ADMIN_KEY=true), and fail-closed startup
     guard refusing placeholder DB credentials when ENV_MODE=production.
-  - A.8.6 / Reliability: Per-IP sliding-window rate limiter (RATE_LIMIT_PER_MIN),
-    request payload size guard (MAX_BODY_BYTES, HTTP 413), and strict HTTP method
-    allowlist (405) + JSON Content-Type enforcement (415).
+  - A.8.6 / Reliability: Per-IP distributed sliding-window rate limiter (Redis Lua
+    with bounded in-memory fallback, RATE_LIMIT_PER_MIN), O(1) versioned Redis response
+    cache with automatic write invalidation, request payload size guard (MAX_BODY_BYTES,
+    HTTP 413), and strict HTTP method allowlist (405) + JSON Content-Type enforcement (415).
   - A.8.15: Structured JSON access & security audit logging with real client IP
     extracted only from TRUSTED_PROXY_CIDRS (NPMplus / loopback) and sanitized
     X-Request-ID traceability (secrets/DSN never logged).
@@ -39,16 +40,24 @@ from typing import Any, Optional
 import urllib.parse
 import uuid
 
-from fastapi import FastAPI, HTTPException, Path as FastAPIPath, Query, Request
+from fastapi import FastAPI, HTTPException, Path as FastAPIPath, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 import psycopg
 from psycopg import sql as pg_sql
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+try:
+    import redis as redis_lib
+    from redis.exceptions import RedisError
+except ImportError:  # pragma: no cover - optional fallback for minimal environments
+    redis_lib = None
+    RedisError = Exception
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 REFERENCE_DATE = dt.date(2026, 12, 26)
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://ftu_qc:ftu_qc_secret_change_me@db:5432/ftu_qc")
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+REDIS_CACHE_TTL_SEC = max(0, int(os.environ.get("REDIS_CACHE_TTL_SEC", "30")))
 DB_DIR = Path(os.environ.get("DB_DIR", str(Path(__file__).resolve().parent.parent / "db")))
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
@@ -106,20 +115,75 @@ def emit_log(level: str, event: str, **fields: Any) -> None:
     logger.info(json.dumps(payload, ensure_ascii=False))
 
 
-class SlidingWindowRateLimiter:
-    """Thread-safe in-memory sliding-window rate limiter (ISO/IEC 27001 A.8.6)."""
+_REDIS_RATE_LIMIT_LUA = """
+local key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local cutoff_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff_ms)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+    redis.call('PEXPIRE', key, 65000)
+    return 0
+end
+redis.call('ZADD', key, now_ms, member)
+redis.call('PEXPIRE', key, 65000)
+return 1
+"""
 
-    def __init__(self, limit_per_min: int):
+
+def _build_redis_client():
+    if not REDIS_URL or redis_lib is None:
+        return None
+    return redis_lib.Redis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=1.5,
+        socket_timeout=1.5,
+    )
+
+
+REDIS_CLIENT = _build_redis_client()
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe Redis-backed + bounded in-memory sliding-window rate limiter (ISO/IEC 27001 A.8.6)."""
+
+    def __init__(self, limit_per_min: int, max_keys: int = 10000, redis_client: Any = None):
         self.limit = limit_per_min
+        self.max_keys = max_keys
+        self._redis = redis_client
+        self._lua = redis_client.register_script(_REDIS_RATE_LIMIT_LUA) if redis_client is not None else None
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
+
+    def _evict_stale(self, cutoff: float) -> None:
+        stale = [k for k, q in self._hits.items() if not q or q[-1] < cutoff]
+        for k in stale:
+            del self._hits[k]
+        if len(self._hits) >= self.max_keys:
+            excess = len(self._hits) - self.max_keys + 1
+            for k in sorted(self._hits, key=lambda item: self._hits[item][-1])[:excess]:
+                del self._hits[k]
 
     def allow(self, key: str) -> bool:
         if self.limit <= 0:
             return True
+        if self._lua is not None:
+            try:
+                now_ms = int(time.time() * 1000)
+                cutoff_ms = now_ms - 60_000
+                member = f"{now_ms}:{uuid.uuid4().hex[:8]}"
+                res = self._lua(keys=[f"ftu_qc:rl:{key}"], args=[now_ms, cutoff_ms, self.limit, member])
+                return int(res) == 1
+            except RedisError:
+                pass
         now = time.monotonic()
         cutoff = now - 60.0
         with self._lock:
+            if key not in self._hits and len(self._hits) >= self.max_keys:
+                self._evict_stale(cutoff)
             q = self._hits.setdefault(key, deque())
             while q and q[0] < cutoff:
                 q.popleft()
@@ -129,13 +193,68 @@ class SlidingWindowRateLimiter:
             return True
 
 
-RATE_LIMITER = SlidingWindowRateLimiter(RATE_LIMIT_PER_MIN)
+class RedisResponseCache:
+    """O(1) generation-versioned Redis response cache with graceful fallback."""
+
+    VERSION_KEY = "ftu_qc:cache_ver"
+
+    def __init__(self, redis_client: Any = None, ttl_sec: int = 30):
+        self._redis = redis_client
+        self.ttl_sec = max(0, ttl_sec)
+
+    def _get_version(self) -> int:
+        val = self._redis.get(self.VERSION_KEY)
+        if val is None:
+            self._redis.set(self.VERSION_KEY, "1", nx=True)
+            val = self._redis.get(self.VERSION_KEY) or "1"
+        return int(val)
+
+    def get_json(self, cache_key: str) -> Optional[dict]:
+        if self._redis is None or self.ttl_sec <= 0:
+            return None
+        try:
+            ver = self._get_version()
+            raw = self._redis.get(f"ftu_qc:v{ver}:{cache_key}")
+            return json.loads(raw) if raw else None
+        except (RedisError, ValueError, TypeError):
+            return None
+
+    def set_json(self, cache_key: str, payload: dict) -> None:
+        if self._redis is None or self.ttl_sec <= 0:
+            return
+        try:
+            ver = self._get_version()
+            self._redis.setex(f"ftu_qc:v{ver}:{cache_key}", self.ttl_sec, json.dumps(payload, ensure_ascii=False))
+        except RedisError:
+            pass
+
+    def invalidate(self) -> None:
+        if self._redis is None:
+            return
+        try:
+            self._redis.incr(self.VERSION_KEY)
+        except RedisError:
+            pass
+
+    def ping(self) -> bool:
+        if self._redis is None:
+            return False
+        try:
+            return bool(self._redis.ping())
+        except RedisError:
+            return False
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(RATE_LIMIT_PER_MIN, redis_client=REDIS_CLIENT)
+CACHE = RedisResponseCache(redis_client=REDIS_CLIENT, ttl_sec=REDIS_CACHE_TTL_SEC)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if ENV_MODE == "production" and "ftu_qc_secret_change_me" in DATABASE_URL:
         raise RuntimeError("Refusing to start in production mode with default placeholder DATABASE_URL credentials.")
+    if ENV_MODE == "production" and "ftu_qc_redis_secret_change_me" in REDIS_URL:
+        raise RuntimeError("Refusing to start in production mode with default placeholder REDIS_URL credentials.")
     admin_fp = hashlib.sha256(ADMIN_API_KEY.encode("utf-8")).hexdigest()[:12] if ADMIN_API_KEY else "disabled"
     emit_log(
         "INFO",
@@ -145,6 +264,9 @@ async def lifespan(_app: FastAPI):
         admin_key_sha256_prefix=admin_fp,
         require_key_for_writes=REQUIRE_API_KEY_FOR_WRITES,
         rate_limit_per_min=RATE_LIMIT_PER_MIN,
+        redis_enabled=REDIS_CLIENT is not None,
+        redis_connected=CACHE.ping(),
+        cache_ttl_sec=REDIS_CACHE_TTL_SEC,
     )
     yield
 
@@ -214,25 +336,69 @@ class ApproveRequest(BaseModel):
         return _clean_text(v, "comment", 500)
 
 
-def _is_trusted_proxy(peer_ip: str) -> bool:
+def _valid_ip(raw: str) -> Optional[str]:
     try:
-        addr = ipaddress.ip_address(peer_ip)
+        return str(ipaddress.ip_address(raw.strip()))
     except ValueError:
-        return False
-    return any(addr in net for net in TRUSTED_PROXY_NETS)
+        return None
+
+
+def _extract_client_ip(
+    peer_ip: str,
+    x_real_ip: str = "",
+    x_forwarded_for: str = "",
+    trusted_nets=None,
+) -> tuple[str, bool]:
+    nets = TRUSTED_PROXY_NETS if trusted_nets is None else trusted_nets
+    try:
+        peer_addr = ipaddress.ip_address(peer_ip.strip())
+        trusted = any(peer_addr in net for net in nets)
+    except ValueError:
+        trusted = False
+
+    if not trusted:
+        return peer_ip, False
+
+    if x_real_ip:
+        valid_real = _valid_ip(x_real_ip)
+        if valid_real and not any(ipaddress.ip_address(valid_real) in net for net in nets):
+            return valid_real, True
+
+    if x_forwarded_for:
+        hops = [h.strip() for h in x_forwarded_for.split(",") if h.strip()]
+        for hop in reversed(hops):
+            valid_hop = _valid_ip(hop)
+            if not valid_hop:
+                break
+            if not any(ipaddress.ip_address(valid_hop) in net for net in nets):
+                return valid_hop, True
+
+    if x_real_ip:
+        valid_real = _valid_ip(x_real_ip)
+        if valid_real:
+            return valid_real, True
+
+    return peer_ip, True
 
 
 def _client_ip(request: Request) -> tuple[str, bool]:
     peer = request.client.host if request.client else "unknown"
-    trusted = _is_trusted_proxy(peer)
-    if trusted:
-        real_ip = request.headers.get("x-real-ip", "").strip()
-        if real_ip:
-            return real_ip, True
-        fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        if fwd:
-            return fwd, True
-    return peer, trusted
+    return _extract_client_ip(
+        peer,
+        request.headers.get("x-real-ip", ""),
+        request.headers.get("x-forwarded-for", ""),
+    )
+
+
+def _db_error_response(exc: psycopg.Error, req_id: str, sql_preview: Optional[str] = None) -> JSONResponse:
+    msg = str(exc).splitlines()[0] if str(exc) else "Database constraint violation"
+    if isinstance(exc, psycopg.errors.IntegrityError) or "BUSINESS_RULE:" in msg:
+        body: dict[str, Any] = {"error": msg, "request_id": req_id}
+        if sql_preview and ENV_MODE != "production":
+            body["sql"] = sql_preview
+        return JSONResponse(status_code=400, content=body)
+    emit_log("ERROR", "db_error", request_id=req_id, error_type=type(exc).__name__)
+    return JSONResponse(status_code=500, content={"error": "Internal database error", "request_id": req_id})
 
 
 def _effective_hostname(request: Request, trusted_proxy: bool) -> str:
@@ -314,6 +480,7 @@ async def iso_security_middleware(request: Request, call_next):
     t0 = time.perf_counter()
     raw_req_id = request.headers.get("x-request-id", "")
     req_id = raw_req_id if REQUEST_ID_RE.match(raw_req_id) else uuid.uuid4().hex
+    request.state.request_id = req_id
     ip, trusted_proxy = _client_ip(request)
     path = request.url.path
 
@@ -507,12 +674,17 @@ def health():
             "status": "ok",
             "engine": "postgres",
             "engine_label": f"{ver} · Docker Server",
+            "cache": "redis" if CACHE.ping() else "memory",
             "migrated": is_migrated(conn),
         }
 
 
 @app.get("/api/overview")
-def overview():
+def overview(response: Response):
+    cached = CACHE.get_json("overview")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")
         tbl_cnt = cur.fetchone()[0]
@@ -526,7 +698,7 @@ def overview():
         by_status = fetch_dicts(cur)
         cur.execute("SELECT type, COUNT(*) AS count FROM fact_request GROUP BY type ORDER BY count DESC")
         by_type = fetch_dicts(cur)
-        return {
+        result = {
             "table_count": tbl_cnt,
             "request_count": req_cnt,
             "overdue_count": ov_cnt,
@@ -534,10 +706,17 @@ def overview():
             "by_status": by_status,
             "by_type": by_type,
         }
+        CACHE.set_json("overview", result)
+        response.headers["X-Cache"] = "MISS"
+        return result
 
 
 @app.get("/api/erd")
-def erd():
+def erd(response: Response):
+    cached = CACHE.get_json("erd")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT table_name, column_name, data_type
@@ -592,7 +771,10 @@ def erd():
                 lines.append(f"        {dtype} {col}{tag_str}")
             lines.append("    }")
         lines.extend(rels)
-        return {"mermaid": "\n".join(lines)}
+        result = {"mermaid": "\n".join(lines)}
+        CACHE.set_json("erd", result)
+        response.headers["X-Cache"] = "MISS"
+        return result
 
 
 @app.get("/api/lookup")
@@ -657,7 +839,8 @@ def list_appeals():
 
 
 @app.post("/api/appeals")
-def create_appeal(body: AppealCreate):
+def create_appeal(body: AppealCreate, request: Request):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT s.student_id, cs.term FROM ug_exam_score s
@@ -685,10 +868,11 @@ def create_appeal(body: AppealCreate):
             )
             aid = cur.fetchone()[0]
             conn.commit()
+            CACHE.invalidate()
             return {"request_id": rid, "appeal_id": aid}
         except psycopg.Error as e:
             conn.rollback()
-            return JSONResponse(status_code=400, content={"error": str(e).splitlines()[0], "sql": sql_preview})
+            return _db_error_response(e, req_id, sql_preview)
 
 
 @app.post("/api/requests/{request_id}/forward")
@@ -714,11 +898,13 @@ def forward_request(request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
             (request_id, target_unit),
         )
         conn.commit()
+        CACHE.invalidate()
         return {"message": f"Đã chuyển hồ sơ #{request_id} sang Khoa (unit_id={target_unit}) qua Zamora."}
 
 
 @app.post("/api/requests/{request_id}/complete")
-def complete_request(request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
+def complete_request(request: Request, request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
     sql_preview = f"UPDATE fact_request SET status = 'completed', closed_at = NOW() WHERE request_id = {request_id};"
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM fact_request WHERE request_id = %s", (request_id,))
@@ -727,14 +913,16 @@ def complete_request(request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
         try:
             cur.execute("UPDATE fact_request SET status = 'completed', closed_at = NOW() WHERE request_id = %s", (request_id,))
             conn.commit()
+            CACHE.invalidate()
             return {"message": f"Đã hoàn tất hồ sơ #{request_id}."}
         except psycopg.Error as e:
             conn.rollback()
-            return JSONResponse(status_code=400, content={"error": str(e).splitlines()[0], "sql": sql_preview})
+            return _db_error_response(e, req_id, sql_preview)
 
 
 @app.post("/api/requests/{request_id}/approve")
-def approve_request(body: ApproveRequest, request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
+def approve_request(body: ApproveRequest, request: Request, request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM fact_request WHERE request_id = %s", (request_id,))
         if not cur.fetchone():
@@ -751,10 +939,11 @@ def approve_request(body: ApproveRequest, request_id: int = FastAPIPath(ge=1, le
             )
             cur.execute("UPDATE fact_request SET status = 'completed', closed_at = NOW() WHERE request_id = %s", (request_id,))
             conn.commit()
+            CACHE.invalidate()
             return {"message": f"Đã phê duyệt, cập nhật điểm ({body.regraded_score}) và hoàn tất hồ sơ #{request_id}."}
         except psycopg.Error as e:
             conn.rollback()
-            return JSONResponse(status_code=400, content={"error": str(e).splitlines()[0]})
+            return _db_error_response(e, req_id)
 
 
 @app.get("/api/audit")
@@ -771,7 +960,11 @@ def list_audit():
 
 
 @app.get("/api/queries")
-def list_queries():
+def list_queries(response: Response):
+    cached = CACHE.get_json("queries:list")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
     with get_conn() as conn:
         mig = is_migrated(conn)
         items = [
@@ -783,17 +976,24 @@ def list_queries():
             }
             for q in parse_queries()
         ]
-        return {"queries": items, "migrated": mig}
+        result = {"queries": items, "migrated": mig}
+        CACHE.set_json("queries:list", result)
+        response.headers["X-Cache"] = "MISS"
+        return result
 
 
 @app.get("/api/queries/{code}")
-def run_query(code: str = FastAPIPath(min_length=4, max_length=16)):
+def run_query(response: Response, code: str = FastAPIPath(min_length=4, max_length=16)):
     if not QUERY_CODE_RE.match(code):
         raise HTTPException(status_code=400, detail="Mã truy vấn không hợp lệ.")
     queries = parse_queries()
     match = next((q for q in queries if q["code"] == code), None)
     if not match:
         raise HTTPException(status_code=404, detail=f"Không có truy vấn {code}")
+    cached = CACHE.get_json(f"query:{code}")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
     with get_conn() as conn, conn.cursor() as cur:
         if match["requires_migration"] and not is_migrated(conn):
             raise HTTPException(status_code=400, detail=f"Truy vấn {code} yêu cầu chạy Migration Mảng 5 trước.")
@@ -801,7 +1001,7 @@ def run_query(code: str = FastAPIPath(min_length=4, max_length=16)):
         cur.execute(match["sql"])
         rows = fetch_dicts(cur)
         ms = round((time.perf_counter() - t1) * 1000, 2)
-        return {
+        result = {
             "code": match["code"],
             "title": match["title"],
             "sql": match["sql"],
@@ -809,6 +1009,9 @@ def run_query(code: str = FastAPIPath(min_length=4, max_length=16)):
             "elapsed_ms": ms,
             "rows": rows,
         }
+        CACHE.set_json(f"query:{code}", result)
+        response.headers["X-Cache"] = "MISS"
+        return result
 
 
 @app.get("/api/migration")
@@ -824,6 +1027,7 @@ def apply_migration():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(sql_text)
         conn.commit()
+    CACHE.invalidate()
     return {"message": "Đã áp dụng thành công migration_001_complaints.sql (Mảng 5)."}
 
 
@@ -941,4 +1145,5 @@ def reset_db():
         for fname in ("01_core.sql", "02_external.sql", "03_qc_schema.sql", "04_triggers_views.sql", "05_seed.sql"):
             cur.execute((DB_DIR / fname).read_text(encoding="utf-8"))
         conn.commit()
+    CACHE.invalidate()
     return {"message": "Đã reset CSDL PostgreSQL demo về trạng thái sạch ban đầu."}

@@ -3,13 +3,23 @@
 ![Dual-Engine](https://img.shields.io/badge/Architecture-Dual--Engine%20(PostgreSQL%20%2B%20SQLite)-0f2942)
 ![Schema](https://img.shields.io/badge/Schema-3NF%20(20%20Base%20%2B%201%20Extension)-9e1b32)
 ![macOS](https://img.shields.io/badge/macOS-Universal2%20(x86__64%20%2B%20arm64)-137333)
-![Tests](https://img.shields.io/badge/Verified-32%2F32%20Checks%20%26%209%2F9%20Pytest-137333)
+![Windows](https://img.shields.io/badge/Windows-x86__64%20(windows--2025)-0078D4)
+![Tests](https://img.shields.io/badge/Verified-32%2F32%20Checks%20%26%2012%2F12%20Pytest-137333)
 
 Hệ thống cơ sở dữ liệu chuẩn **3NF** thiết kế theo kiến trúc **Dual-Engine (1 Lõi Nghiệp vụ — 2 Bản Triển khai)** cho **Phòng Quản lý chất lượng và Tuân thủ (`QC`)**, Trường Đại học Ngoại thương (FTU — Đồ án TINE313).
 
 Toàn bộ lược đồ, ràng buộc toàn vẹn, 4 Trigger nghiệp vụ, 2 View, 14 truy vấn (`OP-01..08`, `Q-01..06`), bộ mở rộng an toàn Mảng 5 (`migration_001_complaints.sql`) và giao diện Web SPA 4 tab hoạt động **100% offline** (không CDN) đều được đồng bộ tuyệt đối giữa 2 engine:
-1. **Bản Server (`server-postgres/`):** PostgreSQL 17 + FastAPI + `psycopg` v3 + Docker Compose + OpenAPI (`/docs`).
+1. **Bản Server (`server-postgres/`):** PostgreSQL 17 + Redis 7 (cache & rate limit) + FastAPI + `psycopg` v3 + Docker Compose + OpenAPI (`/docs`).
 2. **Bản Local 1-File (`local-sqlite/ftu_qc_mac_x86.py`):** 100% Python Standard Library + SQLite 3 (0 thư viện ngoài), có thể đóng gói thành **1 file nhị phân macOS `universal2` duy nhất** chạy được trên cả Intel (`x86_64`) lẫn Apple Silicon (`arm64`).
+
+---
+
+## Tài liệu Hướng dẫn Chuyên sâu
+
+- **[Hướng dẫn Cài đặt & Vận hành Server (PostgreSQL + Docker + NPMplus + CrowdSec)](docs/HUONG_DAN_CAI_DAT_SERVER.md)**
+- **[Hướng dẫn Sử dụng Bản Local (macOS Universal2 · Windows x86_64 · Python 3)](docs/HUONG_DAN_SU_DUNG_LOCAL.md)**
+- **[Báo cáo Kỹ thuật Đồ án TINE313 (Hạn 31/12)](docs/BAO_CAO_TINE313_QLCL_VA_TUAN_THU.md)**
+- **[Kịch bản Thuyết trình 5 phút & Live Demo 90 giây](docs/KICH_BAN_THUYET_TRINH_5_PHUT.md)**
 
 ---
 
@@ -32,7 +42,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **CSDL** | PostgreSQL 17 (`postgres:17-alpine`) | SQLite 3 (tích hợp sẵn trong Python 3) |
 | **Backend / API** | FastAPI + Uvicorn + `psycopg[binary]` (`/docs` Swagger) | `http.server` + `ThreadingMixIn` (100% Python stdlib) |
-| **Đóng gói** | `docker-compose.yml` (`db` + `web`) / `ftu-qc-postgres-server.zip` | 1 file `ftu_qc_mac_x86.py` hoặc 1 binary `universal2` (`x86_64` + `arm64`) |
+| **Đóng gói** | `docker-compose.yml` (`db` + `redis` + `web`) / `ftu-qc-postgres-server.zip` | 1 file `ftu_qc_mac_x86.py` hoặc 1 binary `universal2` (`x86_64` + `arm64`) |
 | **Cơ chế Sandbox Test** | Tạo schema tạm `test_sandbox_<id>` rồi `DROP SCHEMA CASCADE` | Tạo DB tạm trong `tempfile.TemporaryDirectory()` rồi xóa |
 | **Hạn 5 ngày làm việc** | Hàm PL/pgSQL `fn_add_working_days(DATE, INT)` bỏ T7/CN | Biểu thức `julianday()` + `CASE strftime('%w', published_at)` |
 
@@ -174,8 +184,8 @@ curl -fsS -X POST http://127.0.0.1:8313/api/reset
 | Bộ kiểm thử | Lệnh chạy | Kết quả thực tế |
 | :--- | :--- | :--- |
 | Local SQLite CLI (`--test`) | `python3 local-sqlite/ftu_qc_mac_x86.py --test` | **`32/32 PASS`** (`10,37 ms`) |
-| PostgreSQL 17.12 Docker Sandbox | `docker compose exec -T web python /tests/run_checks.py` | **`32/32 PASS`** (`201,34 ms`) |
-| Pytest Dual-Engine Suite | `.venv/bin/pytest -v tests/test_dual_engine.py` | **`9/9 PASSED`** (`1,60 s`) |
+| PostgreSQL 17.12 Docker Sandbox | `docker compose exec -T web python /tests/run_checks.py` | **`32/32 PASS`** (`194,69 ms`) |
+| Pytest Dual-Engine & Security Suite | `.venv/bin/pytest -v tests/test_dual_engine.py` | **`12/12 PASSED`** (`1,72 s`) |
 | Bulk Data SQLite (`small` / `medium` / `large`) | `generate_test_data.py --target sqlite --verify --benchmark` | **`34/34 PASS`** ở cả 3 mức (`1.167` / `3.065` / `8.331` dòng) |
 | Bulk Data PostgreSQL 17.12 (`large` = 8.331 dòng) | `generate_test_data.py --target postgres --scale large --verify --benchmark` | Nạp `301,3 ms` · **`4/4` Negative PASS** · `Bitmap Index Scan ix_fact_req_status_type` **`0,062 ms`** |
 
@@ -183,58 +193,39 @@ curl -fsS -X POST http://127.0.0.1:8313/api/reset
 
 ## 6. Kiến trúc Bảo mật & Chất lượng Phần mềm (ISO/IEC 27001:2022 & ISO/IEC 25010:2023)
 
-Phiên bản Web (cả Bản Server FastAPI/PostgreSQL lẫn Bản Local SQLite) được tăng cường các lớp kiểm soát theo **ISO/IEC 27001:2022** và mô hình chất lượng **ISO/IEC 25010:2023** *(chỉ ghi chú trong mã nguồn và `README.md`, giữ nguyên giao diện Web gọn sạch)*:
+Phiên bản Web (cả Bản Server FastAPI/PostgreSQL lẫn Bản Local SQLite) được tăng cường các lớp kiểm soát theo **ISO/IEC 27001:2022** và mô hình chất lượng **ISO/IEC 25010:2023** *(chỉ ghi chú trong mã nguồn và tài liệu, giữ nguyên giao diện Web gọn sạch)*:
 
 | Nhóm kiểm soát (ISO/IEC) | Biện pháp triển khai thực tế trong mã nguồn & Docker |
 | :--- | :--- |
 | **Truyền tải & Tiêu đề HTTP** (`A.8.20`, `A.8.26`) | Bắt buộc trên mọi phản hồi: `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` cho `/api/*`, `Strict-Transport-Security` (khi bật `ENABLE_HSTS=true` hoặc từ trusted proxy `https`), và ẩn banner server (`--no-server-header` / `more_clear_headers` / `Server: FTU-QC`). |
-| **Xác thực, Secret & Chống CSRF** (`A.8.2`, `A.8.3`, `A.8.5`) | Tự sinh secret bằng [`server-postgres/scripts/init_secrets.sh`](server-postgres/scripts/init_secrets.sh) (`chmod 600`); fail-closed khi `ENV_MODE=production` còn mật khẩu mẫu; hỗ trợ `AUTO_GEN_ADMIN_KEY=true`, xác thực `X-API-Key` hằng thời gian (`hmac.compare_digest`), kiểm tra `Origin`/`Referer` trên mọi request `POST` (`403`), `TrustedHostMiddleware`, và tắt Swagger (`ENABLE_DOCS=false`). |
-| **Kiểm tra đầu vào & Chống SQLi** (`A.8.26`, `A.8.28`) | Toàn bộ truy vấn dùng **parameterized query** (`%s` / `?`) và `psycopg.sql.Identifier` cho schema sandbox; Pydantic v2 `extra="forbid"`, chỉ cho phép method `GET|HEAD|POST|OPTIONS` (`405`), bắt buộc `Content-Type: application/json` khi `POST` có body (`415`), regex strict (`LOOKUP_CODE_RE`, `QUERY_CODE_RE`, `YYYY-MM-DD`, điểm `0..10`, cấm null byte). |
-| **Chống lạm dụng, Bẫy Probe & Trusted Proxy** (`A.8.6`, `ISO/IEC 25010`) | Chỉ tin `X-Real-IP`/`X-Forwarded-*` từ `TRUSTED_PROXY_CIDRS` và `FORWARDED_ALLOW_IPS` (không dùng `*`); bộ giới hạn tần suất theo IP (`RATE_LIMIT_PER_MIN`, `429`), giới hạn body `64 KB` (`413`), bẫy probe `/.env`, `/.git`, `/wp-admin`, `*.sql` (`404` + log `path_probe` cho CrowdSec), và timeout DB (`connect_timeout=5`, `statement_timeout=10000`, SQLite `WAL`). |
-| **Nhật ký kiểm toán & Che lỗi** (`A.8.15`, `A.8.24`) | Log truy cập & sự kiện bảo mật dạng **JSON có cấu trúc** gắn `X-Request-ID` và IP thật (không ghi log `X-API-Key` hay `DATABASE_URL`); ngoại lệ chưa bắt trả về HTTP `500` chuẩn hóa kèm `request_id`. |
-| **Container & Edge Hardening** (`A.8.9`) | `web` chạy non-root `appuser` (`uid 10001`), `read_only: true` + `tmpfs /tmp` (`noexec,nosuid`), `cap_drop: ALL`, `no-new-privileges:true`, `cpus`/`pids_limit`/`mem_limit`, mặc định chỉ bind `127.0.0.1:8313` (hoặc 0 cổng mở với `docker-compose.npmplus.yml`), PostgreSQL bật `scram-sha-256`. |
+| **Xác thực, Secret & Chống CSRF** (`A.8.2`, `A.8.3`, `A.8.5`) | Tự sinh secret bằng [`server-postgres/scripts/init_secrets.sh`](server-postgres/scripts/init_secrets.sh) (`chmod 600`); fail-closed khi `ENV_MODE=production` còn mật khẩu mẫu; hỗ trợ `AUTO_GEN_ADMIN_KEY=true`, xác thực `X-API-Key` hằng thời gian (`hmac.compare_digest`), kiểm tra `Origin`/`Referer` trên mọi request `POST` (`403` trên cả Server & Local), `TrustedHostMiddleware`, và tắt Swagger (`ENABLE_DOCS=false`). |
+| **Kiểm tra đầu vào & Chống SQLi** (`A.8.26`, `A.8.28`) | Toàn bộ truy vấn dùng **parameterized query** (`%s` / `?`) và `psycopg.sql.Identifier` cho schema sandbox; Pydantic v2 `extra="forbid"`, chỉ cho phép method `GET|HEAD|POST|OPTIONS` (`405`), bắt buộc `Content-Type: application/json` khi `POST` có body (`415`), regex strict (`LOOKUP_CODE_RE`, `QUERY_CODE_RE`, `YYYY-MM-DD`, điểm `0..10`, cấm null byte), và phân biệt lỗi ràng buộc với lỗi DB nội bộ (`_db_error_response`, ẩn `sql` preview ở `production`). |
+| **Chống lạm dụng, Bẫy Probe & Trusted Proxy** (`A.8.6`, `ISO/IEC 25010`) | Chỉ tin `X-Real-IP`/`X-Forwarded-*` từ `TRUSTED_PROXY_CIDRS` và `FORWARDED_ALLOW_IPS` (đọc `X-Forwarded-For` từ phải sang trái để chống giả mạo IP); `SlidingWindowRateLimiter` (Redis Lua atomic trên Bản Server + fallback/Local tối đa `10.000` key có tự động dọn bucket cũ → `429`), Redis O(1) versioned cache (`X-Cache: HIT|MISS`, `429`/`413`), giới hạn body `64 KB` (`413`), bẫy probe `/.env`, `/.git`, `/wp-admin`, `*.sql` (`404` + log `path_probe` cho CrowdSec), và timeout DB (`connect_timeout=5`, `statement_timeout=10000`, SQLite `WAL`). |
+| **Nhật ký kiểm toán & Che lỗi** (`A.8.15`, `A.8.24`) | Log truy cập & sự kiện bảo mật dạng **JSON có cấu trúc** gắn `X-Request-ID` và IP thật (không ghi log `X-API-Key` hay `DATABASE_URL`/`REDIS_URL`); xoay vòng log Docker `json-file` (`max-size: 10m`, `max-file: 5`); ngoại lệ chưa bắt trả về HTTP `500` chuẩn hóa kèm `request_id`. |
+| **Container, CI & Supply-Chain Hardening** (`A.8.9`, `A.8.25`) | Cả `web` (non-root `uid 10001`), `db` và `redis` (`uid 999`, tắt `FLUSHALL`/`CONFIG`/`SHUTDOWN`/`DEBUG`) đều bật `read_only: true` + `tmpfs`, `cap_drop: ALL`, `no-new-privileges:true`, giới hạn `pids_limit`/`mem_limit`, mặc định bind `127.0.0.1` (`redis` 0 cổng host; `web` 0 cổng mở với `docker-compose.npmplus.yml`), PostgreSQL bật `scram-sha-256`; GitHub Actions dùng quyền tối thiểu `contents: read` và `persist-credentials: false`. |
 
 ### Tự động sinh Secrets & Triển khai sau NPMplus + CrowdSec + Firewall Bouncer
+Xem chi tiết đầy đủ tại **[Hướng dẫn Cài đặt Server](docs/HUONG_DAN_CAI_DAT_SERVER.md)**. Tóm tắt nhanh:
 ```bash
 cd server-postgres
-
-# 1. Tự động sinh mật khẩu DB, ADMIN_API_KEY và APP_SECRET_KEY (file .env quyền 600)
 ./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
-
-# 2a. Triển khai zero-port trực tiếp trên Docker network `npmplus` (NPMplus trỏ tới http://ftu-qc-web:8313)
 docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
-
-# 2b. Hoặc triển khai qua loopback 127.0.0.1:8313 (nếu NPMplus chạy host mode / trỏ 127.0.0.1:8313)
-docker compose up -d --build
 ```
-- **NPMplus → Proxy Host → Advanced → Custom Nginx Configuration:** dán nội dung [`server-postgres/deploy/npmplus/proxy-host-custom.conf`](server-postgres/deploy/npmplus/proxy-host-custom.conf) (dùng `$forward_scheme://$server:$port`, `more_clear_headers`, `client_max_body_size 64k;`, chặn method lạ `405`, bẫy probe cho CrowdSec/Firewall Bouncer, và block khóa `/api/(reset|migrate|tests)` theo IP nội bộ).
-- **NPMplus Global `http_top.conf` (tùy chọn):** chép [`server-postgres/deploy/npmplus/http_top.conf.snippet`](server-postgres/deploy/npmplus/http_top.conf.snippet) vào `/opt/npmplus/custom_nginx/http_top.conf` để bật `limit_req_zone` và `limit_conn_zone` ở tầng Nginx trước khi traffic chạm container.
+- **NPMplus → Proxy Host → Advanced → Custom Nginx Configuration:** dán nội dung [`server-postgres/deploy/npmplus/proxy-host-custom.conf`](server-postgres/deploy/npmplus/proxy-host-custom.conf).
+- **NPMplus Global `http_top.conf` (tùy chọn):** chép [`server-postgres/deploy/npmplus/http_top.conf.snippet`](server-postgres/deploy/npmplus/http_top.conf.snippet) vào `/opt/npmplus/custom_nginx/http_top.conf`.
 
 ---
 
 ## 7. GitHub Actions CI/CD (Chuẩn 2026)
 
-Repo tích hợp sẵn 2 workflow trong `.github/workflows/`:
+Repo tích hợp sẵn 2 workflow trong `.github/workflows/` (quyền tối thiểu `contents: read`, `persist-credentials: false`):
 
-1. **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** — Chạy tự động mỗi khi `push` / `pull_request`:
-   - `test-local-sqlite`: dùng `actions/checkout@v7` + `actions/setup-python@v7`, chạy `--test` (32/32), `generate_test_data.py` (`medium`), và `pytest`.
-   - `test-postgres-docker`: dựng `server-postgres/docker-compose.yml`, chạy `/tests/run_checks.py` (32/32), chạy `generate_test_data.py --target postgres --verify --benchmark`, và chạy trọn bộ `pytest`.
-
-2. **[`.github/workflows/build-macos-universal.yml`](.github/workflows/build-macos-universal.yml)** — Build **1 file nhị phân macOS `universal2` (`x86_64` + `arm64`)**:
-   - **Job `build-universal2` (trên `macos-15` Apple Silicon):** Cài đặt bộ cài chính thức `python-3.12.10-macos11.pkg` từ `python.org` (universal2 framework), kiểm tra `lipo -archs` có đủ `x86_64 arm64`, đóng gói bằng `pyinstaller --onefile --target-arch universal2`, kiểm tra `arch -arm64 ./dist/ftu-qc-demo --test`, và upload artifact qua `actions/upload-artifact@v7`.
-   - **Job `verify-intel-x86_64` (trên `macos-15-intel`):** Tải chính artifact đó qua `actions/download-artifact@v8`, kiểm tra `uname -m == x86_64`, xác minh SHA-256 và chạy `./ftu-qc-demo-macos-universal2 --test` trực tiếp trên phần cứng Intel macOS.
-   - **Job `release` (khi đẩy tag `v*`):** Tự động tạo GitHub Release bằng `softprops/action-gh-release@v3` đính kèm `ftu-qc-demo-macos-universal2`, `.sha256` và `ftu-qc-postgres-server.zip`.
-
-**Cách kích hoạt build & phát hành bản macOS Universal2 trên GitHub:**
-```bash
-git init && git add . && git commit -m "Initial FTU QC&Compliance TINE313 Dual-Engine"
-git branch -M main
-git remote add origin <URL_REPO_GITHUB>
-git push -u origin main
-
-# Đẩy tag để tự động build universal2 + kiểm thử cả ARM64 & x86_64 + tạo GitHub Release:
-git tag v1.0.0 && git push origin v1.0.0
-```
+1. **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** — Tự động test SQLite + PostgreSQL Docker mỗi khi `push` / `pull_request`.
+2. **[`.github/workflows/build-release.yml`](.github/workflows/build-release.yml)** — Build & kiểm thử đa nền tảng (1 binary cho macOS + 1 binary cho Windows x86_64):
+   - **`build-macos-universal2` (`macos-15`):** dùng `python-3.12.10-macos11.pkg` (universal2), đóng gói `ftu-qc-demo-macos-universal2` (`x86_64` + `arm64`), test native `arm64` (`--test`).
+   - **`verify-macos-intel` (`macos-15-intel`):** tải artifact và test native `x86_64` (`--test`).
+   - **`build-windows-x64` (`windows-2025`):** dùng Python 3.12 `x64`, đóng gói `ftu-qc-demo-windows-x64.exe` (`--onefile`), test trực tiếp `--test` (`32/32 PASS`) và sinh SHA-256.
+   - **`release` (khi đẩy tag `v*`):** đóng gói `ftu-qc-postgres-server.zip` sạch và phát hành GitHub Release qua `softprops/action-gh-release@v3` gồm đủ binary macOS universal2, Windows x64 `.exe`, Server ZIP và các tệp `.sha256`.
 
 ---
 
@@ -244,22 +235,25 @@ git tag v1.0.0 && git push origin v1.0.0
 ftu-project/
 ├── .github/workflows/
 │   ├── ci.yml                              # CI tự động test SQLite + PostgreSQL Docker
-│   └── build-macos-universal.yml           # Build 1 binary macOS universal2 (x86_64 + arm64)
+│   └── build-release.yml                   # Build macOS universal2 + Windows x64 + GitHub Release
 ├── local-sqlite/
 │   ├── ftu_qc_mac_x86.py                   # Bản Local 1-File (Python stdlib + SQLite 3)
-│   └── build_mac_x86.sh                    # Build script macOS universal2 / x86_64 / arm64
-├── server-postgres/                        # Bản Server Docker (PostgreSQL 17 + FastAPI)
-├── ftu-qc-postgres-server.zip              # Gói nén 15 tệp sạch của server-postgres/
+│   ├── build_mac_x86.sh                    # Build script macOS universal2 / x86_64 / arm64
+│   └── build_windows.ps1                   # Build script Windows x86_64 (.exe)
+├── server-postgres/                        # Bản Server Docker (PostgreSQL 17 + FastAPI + NPMplus configs)
+├── ftu-qc-postgres-server.zip              # Gói nén 19 tệp sạch của server-postgres/
 ├── testing/
 │   └── generate_test_data.py               # Bộ sinh dữ liệu small/medium/large & Benchmark
 ├── tests/
 │   └── test_dual_engine.py                 # Bộ Pytest tự động kiểm chứng cả 2 engine
 └── docs/
+    ├── HUONG_DAN_CAI_DAT_SERVER.md         # Hướng dẫn cài đặt & vận hành VPS/NPMplus/CrowdSec
+    ├── HUONG_DAN_SU_DUNG_LOCAL.md          # Hướng dẫn chạy bản Local trên macOS, Windows & Python
     ├── BAO_CAO_TINE313_QLCL_VA_TUAN_THU.md # Báo cáo kỹ thuật hoàn chỉnh (hạn 31/12)
     ├── KICH_BAN_THUYET_TRINH_5_PHUT.md     # Kịch bản slide & Live Demo 90 giây
     ├── erd_logic_3nf.mmd                   # Mã Mermaid ERD trích từ SQLite metadata
     └── sqlite_ddl/                         # Bộ tệp SQLite .sql tách rời
 ```
 
-- **Lỗi `permission denied` với `/var/run/docker.sock` trên Ubuntu dù đã thuộc nhóm `docker`:** Phiên shell hiện tại chưa nạp nhóm mới — chạy `newgrp docker` (hoặc đăng xuất/đăng nhập lại) hoặc chạy tạm qua `sg docker -c "docker compose ..."`.
-- **macOS Gatekeeper chặn chạy binary tải từ GitHub Release:** Gỡ quarantine bằng `xattr -d com.apple.quarantine ./ftu-qc-demo-macos-universal2 && chmod +x ./ftu-qc-demo-macos-universal2`.
+- **Lỗi `permission denied` với `/var/run/docker.sock` trên Ubuntu dù đã thuộc nhóm `docker`:** chạy `newgrp docker` (hoặc đăng xuất/đăng nhập lại) hoặc chạy qua `sg docker -c "docker compose ..."`.
+- **macOS Gatekeeper chặn binary:** chạy `xattr -d com.apple.quarantine ./ftu-qc-demo-macos-universal2 && chmod +x ./ftu-qc-demo-macos-universal2`.

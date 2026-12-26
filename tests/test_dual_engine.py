@@ -203,6 +203,7 @@ def test_local_sqlite_http_e2e(tmp_path):
                 time.sleep(0.1)
         _run_e2e_workflow(base, "sqlite")
         _assert_iso_security_controls(base)
+        _assert_edge_hardening(base)
     finally:
         proc.terminate()
         proc.wait(timeout=5)
@@ -378,6 +379,9 @@ def test_init_secrets_script_and_permissions(tmp_path):
     assert env_map["CORS_ORIGINS"] == "https://qc.ftu.edu.vn"
     assert len(env_map["POSTGRES_PASSWORD"]) >= 32
     assert env_map["POSTGRES_PASSWORD"] != "ftu_qc_secret_change_me"
+    assert len(env_map["REDIS_PASSWORD"]) >= 32
+    assert env_map["REDIS_PASSWORD"] != "ftu_qc_redis_secret_change_me"
+    assert env_map["REDIS_CACHE_TTL_SEC"] == "30"
     assert len(env_map["ADMIN_API_KEY"]) >= 40
     assert len(env_map["APP_SECRET_KEY"]) >= 64
     # Must refuse overwrite without --force
@@ -405,7 +409,7 @@ def test_ui_contains_no_iso_mentions():
         assert not re.search(r"\biso\b|iso/iec|owasp|crowdsec|npmplus", txt, re.IGNORECASE)
 
 
-def _assert_edge_hardening_postgres(base_url: str):
+def _assert_edge_hardening(base_url: str):
     with httpx.Client(base_url=base_url, timeout=10.0) as client:
         # Cross-origin CSRF rejection
         r_csrf = client.post("/api/appeals", headers={"Origin": "https://evil.example"}, json={"score_id": 1})
@@ -420,11 +424,96 @@ def _assert_edge_hardening_postgres(base_url: str):
         assert client.get("/.git/config").status_code == 404
 
 
+def test_server_rate_limiter_and_proxy_ip_extraction():
+    spec = importlib.util.spec_from_file_location("pg_server_mod", PG_DIR / "app" / "server.py")
+    srv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(srv)
+
+    # 1. Bounded rate limiter caps keys at max_keys (in-memory fallback)
+    limiter = srv.SlidingWindowRateLimiter(limit_per_min=5, max_keys=3)
+    for ip in ("1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"):
+        assert limiter.allow(ip) is True
+    assert len(limiter._hits) <= 3
+
+    # Graceful fallback when Redis client is None
+    cache = srv.RedisResponseCache(redis_client=None, ttl_sec=30)
+    assert cache.ping() is False
+    assert cache.get_json("overview") is None
+    cache.set_json("overview", {"table_count": 20})
+    cache.invalidate()
+
+    # 2. Right-to-left X-Forwarded-For blocks leftmost spoofing
+    ip, trusted = srv._extract_client_ip(
+        "172.18.0.5",
+        x_forwarded_for="8.8.8.8, 203.0.113.42, 10.0.0.2",
+    )
+    assert trusted is True
+    assert ip == "203.0.113.42"
+
+    # Untrusted direct peer cannot spoof X-Forwarded-For / X-Real-IP
+    ip2, trusted2 = srv._extract_client_ip(
+        "198.51.100.7",
+        x_real_ip="1.2.3.4",
+        x_forwarded_for="1.2.3.4",
+    )
+    assert trusted2 is False
+    assert ip2 == "198.51.100.7"
+
+
+def test_github_workflows_supply_chain_and_windows_x64():
+    import yaml
+
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    rel = yaml.safe_load((ROOT / ".github" / "workflows" / "build-release.yml").read_text(encoding="utf-8"))
+    assert ci["permissions"] == {"contents": "read"}
+    assert rel["permissions"] == {"contents": "read"}
+    assert "windows-2025" in str(rel["jobs"]["build-windows-x64"]["runs-on"])
+    assert "build-windows-arm64" not in rel["jobs"]
+    assert "windows-11-arm" not in str(rel)
+
+
+def _assert_postgres_redis_cache(base_url: str):
+    with httpx.Client(base_url=base_url, timeout=10.0) as client:
+        h = client.get("/api/health")
+        assert h.status_code == 200
+        assert h.json().get("cache") == "redis"
+
+        assert client.post("/api/reset").status_code == 200
+        ov1 = client.get("/api/overview")
+        assert ov1.status_code == 200
+        assert ov1.headers.get("x-cache") == "MISS"
+        ov2 = client.get("/api/overview")
+        assert ov2.status_code == 200
+        assert ov2.headers.get("x-cache") == "HIT"
+        assert ov2.json() == ov1.json()
+
+        q1 = client.get("/api/queries/OP-01")
+        assert q1.status_code == 200
+        assert q1.headers.get("x-cache") == "MISS"
+        q2 = client.get("/api/queries/OP-01")
+        assert q2.status_code == 200
+        assert q2.headers.get("x-cache") == "HIT"
+
+        # Mutation must immediately invalidate versioned cache
+        assert client.post("/api/migrate").status_code == 200
+        ov3 = client.get("/api/overview")
+        assert ov3.status_code == 200
+        assert ov3.headers.get("x-cache") == "MISS"
+        assert ov3.json()["table_count"] == 21
+
+        assert client.post("/api/reset").status_code == 200
+        ov4 = client.get("/api/overview")
+        assert ov4.status_code == 200
+        assert ov4.headers.get("x-cache") == "MISS"
+        assert ov4.json()["table_count"] == 20
+
+
 @pytest.mark.skipif(not _docker_server_ready(), reason="PostgreSQL Docker server not running on :8313")
 def test_postgres_docker_server_openapi_and_e2e():
     docs = httpx.get("http://127.0.0.1:8313/docs", timeout=5.0)
     assert docs.status_code == 200
     assert "Swagger UI" in docs.text or "OpenAPI" in docs.text
     _run_e2e_workflow("http://127.0.0.1:8313", "postgres")
+    _assert_postgres_redis_cache("http://127.0.0.1:8313")
     _assert_iso_security_controls("http://127.0.0.1:8313")
-    _assert_edge_hardening_postgres("http://127.0.0.1:8313")
+    _assert_edge_hardening("http://127.0.0.1:8313")

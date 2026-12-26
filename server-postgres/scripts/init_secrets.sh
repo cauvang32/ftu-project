@@ -70,6 +70,7 @@ gen_urlsafe() {
 }
 
 PG_PASS="$(gen_hex 16)"
+REDIS_PASS="$(gen_hex 16)"
 APP_SECRET="$(gen_hex 32)"
 
 if [[ "$MODE" == "prod" || "$WITH_ADMIN_KEY" == "true" ]]; then
@@ -110,6 +111,9 @@ POSTGRES_DB=ftu_qc
 POSTGRES_USER=ftu_qc
 POSTGRES_PASSWORD=${PG_PASS}
 PG_PORT=5432
+REDIS_IMAGE=redis:7-alpine
+REDIS_PASSWORD=${REDIS_PASS}
+REDIS_CACHE_TTL_SEC=30
 APP_BIND_IP=${APP_BIND_IP}
 APP_PORT=8313
 
