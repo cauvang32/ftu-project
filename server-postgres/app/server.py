@@ -789,12 +789,12 @@ def auth_logout(request: Request):
 def health():
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT version()")
-            ver = cur.fetchone()[0].split(" on ")[0]
+            cur.execute("SELECT 1")
+            cur.fetchone()
         return {
             "status": "ok",
             "engine": "postgres",
-            "engine_label": f"{ver} · Docker Server",
+            "engine_label": "Cổng dữ liệu tập trung · FTU",
             "cache": "redis" if CACHE.ping() else "memory",
             "migrated": is_migrated(conn),
         }

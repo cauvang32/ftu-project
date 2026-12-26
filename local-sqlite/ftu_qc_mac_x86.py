@@ -1432,7 +1432,6 @@ INDEX_HTML = r"""<!DOCTYPE html>
           <button class="btn sm" onclick="switchTab(2); runQuery('Q-03');">Tiêu chí thiếu minh chứng (Q-03)</button>
           <button class="btn sm ok" onclick="switchTab(3); runTests();">Chạy kiểm tra tự động (32 ca)</button>
         </div>
-        <span class="tag neutral hidden" id="ovCacheTag"></span>
       </div>
 
       <div class="grid-2">
@@ -1543,7 +1542,6 @@ INDEX_HTML = r"""<!DOCTYPE html>
                 <div class="muted" id="qMeta"></div>
               </div>
               <div class="row">
-                <span class="tag neutral hidden" id="qCacheTag"></span>
                 <input type="search" id="qRowFilter" placeholder="Lọc trong bảng..." oninput="filterQueryRows()" style="width:180px;">
                 <button class="btn sm" onclick="exportQueryCsv()">Tải CSV</button>
               </div>
@@ -1803,9 +1801,8 @@ function switchTab(idx, btn) {
 
 async function loadHealth() {
   const h = await API("/api/health");
-  const label = h.engine_label || h.engine;
-  document.getElementById("engineBadge").textContent = h.cache ? `${label} · ${String(h.cache).toUpperCase()}` : label;
-  document.getElementById("loginEngineTxt").textContent = label;
+  document.getElementById("engineBadge").textContent = "Hệ thống trực tuyến";
+  document.getElementById("loginEngineTxt").textContent = "Trường Đại học Ngoại thương · FTU";
   const mb = document.getElementById("migBadge");
   const dot = document.getElementById("engineDot");
   if (h.migrated) {
@@ -1841,10 +1838,7 @@ function renderDistBars(containerId, rows, labelMap, useStatusColor) {
 
 async function loadOverview() {
   await loadHealth();
-  const { data: ov, cache } = await API_RAW("/api/overview");
-  const ovTag = document.getElementById("ovCacheTag");
-  if (cache) { ovTag.classList.remove("hidden"); ovTag.textContent = "Cache: " + cache; }
-  else { ovTag.classList.add("hidden"); }
+  const { data: ov } = await API_RAW("/api/overview");
 
   const kpis = [
     ["Bảng dữ liệu 3NF", ov.table_count, ov.table_count >= 21 ? "Đã gồm Mảng 5" : "20 bảng lõi", false],
@@ -2113,13 +2107,10 @@ async function runQuery(code) {
   document.getElementById("qErr").innerHTML = "";
   document.getElementById("qRowFilter").value = "";
   try {
-    const { data: d, cache } = await API_RAW("/api/queries/" + encodeURIComponent(code));
+    const { data: d } = await API_RAW("/api/queries/" + encodeURIComponent(code));
     state.activeQueryData = d;
     document.getElementById("qTitle").textContent = `${d.code} — ${d.title}`;
     document.getElementById("qMeta").textContent = `${d.row_count} dòng kết quả · ${d.elapsed_ms} ms`;
-    const cTag = document.getElementById("qCacheTag");
-    if (cache) { cTag.classList.remove("hidden"); cTag.textContent = "Cache: " + cache; }
-    else { cTag.classList.add("hidden"); }
     document.getElementById("qSql").innerHTML = highlightSql(d.sql);
     renderTable(document.getElementById("qTbl"), d.rows);
   } catch (e) {
@@ -2611,7 +2602,7 @@ def make_handler(db_path: Path):
                             {
                                 "status": "ok",
                                 "engine": "sqlite",
-                                "engine_label": f"SQLite {sqlite3.sqlite_version} · Local 1-File",
+                                "engine_label": "Cổng dữ liệu cục bộ · FTU",
                                 "migrated": is_migrated(conn),
                             },
                             req_id,

@@ -146,6 +146,8 @@ def _assert_iso_security_controls(base_url: str):
         api_h = client.get("/api/health")
         assert api_h.status_code == 200
         assert "no-store" in api_h.headers.get("cache-control", "")
+        label = str(api_h.json().get("engine_label", ""))
+        assert not re.search(r"postgresql|sqlite|docker|redis|\b17\.|\b3\.", label, re.IGNORECASE), label
 
         # 2. Strict input validation & injection / payload-size resistance
         assert client.get("/api/lookup", params={"code": "' OR 1=1;--"}).status_code in (400, 422)
