@@ -2,9 +2,10 @@
 FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313) — FastAPI Backend.
 
 ISO/IEC 27001:2022 & ISO/IEC 25010:2023 Security & Software Quality Controls:
-  - A.8.2 / A.8.3 / A.8.5: Constant-time X-API-Key authentication (ADMIN_API_KEY),
-    runtime auto-generation option (AUTO_GEN_ADMIN_KEY=true), and fail-closed startup
-    guard refusing placeholder DB credentials when ENV_MODE=production.
+  - A.8.2 / A.8.3 / A.8.5: Signed HttpOnly session-cookie authentication
+    (POST /api/auth/login, POST /api/auth/logout, GET /api/auth/me) backed by Redis
+    with bounded in-memory fallback, brute-force rate limit (10/min), and fail-closed
+    startup guard refusing placeholder DB/Redis/admin credentials when ENV_MODE=production.
   - A.8.6 / Reliability: Per-IP distributed sliding-window rate limiter (Redis Lua
     with bounded in-memory fallback, RATE_LIMIT_PER_MIN), O(1) versioned Redis response
     cache with automatic write invalidation, request payload size guard (MAX_BODY_BYTES,
@@ -63,12 +64,12 @@ STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
 ENV_MODE = os.environ.get("ENV_MODE", "demo").strip().lower()
 APP_SECRET_KEY = os.environ.get("APP_SECRET_KEY", "").strip() or secrets.token_hex(32)
-ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "").strip()
-AUTO_GEN_ADMIN_KEY = os.environ.get("AUTO_GEN_ADMIN_KEY", "false").lower() == "true"
-if not ADMIN_API_KEY and AUTO_GEN_ADMIN_KEY:
-    ADMIN_API_KEY = secrets.token_urlsafe(36)
-
-REQUIRE_API_KEY_FOR_WRITES = os.environ.get("REQUIRE_API_KEY_FOR_WRITES", "false").lower() == "true"
+_AUTH_REQ_ENV = os.environ.get("AUTH_REQUIRED", "").strip().lower()
+AUTH_REQUIRED = (_AUTH_REQ_ENV in {"1", "true", "yes", "on"}) if _AUTH_REQ_ENV else (ENV_MODE == "production")
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip() or "admin"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+SESSION_TTL_SEC = max(300, int(os.environ.get("SESSION_TTL_SEC", "43200")))
+SESSION_COOKIE_NAME = "ftu_qc_session"
 ENABLE_DOCS = os.environ.get("ENABLE_DOCS", "true").lower() != "false"
 ENABLE_HSTS = os.environ.get("ENABLE_HSTS", "false").lower() == "true"
 MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", "65536"))
@@ -93,7 +94,7 @@ REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc\.php|phpinfo|phpmyadmin|adminer)|(\.(sql|bak|old|orig|swp))$)", re.IGNORECASE)
 
 ALLOWED_METHODS = {"GET", "HEAD", "POST", "OPTIONS"}
-PRIVILEGED_PATHS = {"/api/reset", "/api/migrate", "/api/tests"}
+PUBLIC_API_PATHS = {"/api/health", "/api/auth/me", "/api/auth/login", "/api/auth/logout"}
 
 # Structured JSON logger (ISO/IEC 27001 A.8.15)
 logger = logging.getLogger("ftu_qc.security")
@@ -245,8 +246,80 @@ class RedisResponseCache:
             return False
 
 
+class SessionManager:
+    """Signed HttpOnly session store (Redis-backed with bounded in-memory fallback)."""
+
+    def __init__(self, secret_key: str, ttl_sec: int = 43200, redis_client: Any = None, max_mem: int = 5000):
+        self._secret = secret_key.encode("utf-8")
+        self.ttl_sec = max(300, ttl_sec)
+        self._redis = redis_client
+        self._max_mem = max_mem
+        self._mem: dict[str, tuple[str, float]] = {}
+        self._lock = threading.Lock()
+
+    def _sign(self, sid: str) -> str:
+        return hmac.new(self._secret, sid.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+    def create(self, username: str) -> str:
+        sid = secrets.token_urlsafe(24)
+        token = f"{sid}.{self._sign(sid)}"
+        if self._redis is not None:
+            try:
+                self._redis.setex(f"ftu_qc:sess:{sid}", self.ttl_sec, username)
+                return token
+            except RedisError:
+                pass
+        now = time.time()
+        with self._lock:
+            if len(self._mem) >= self._max_mem:
+                expired = [k for k, (_, exp) in self._mem.items() if exp <= now]
+                for k in expired:
+                    del self._mem[k]
+                if len(self._mem) >= self._max_mem:
+                    oldest = min(self._mem, key=lambda k: self._mem[k][1])
+                    del self._mem[oldest]
+            self._mem[sid] = (username, now + self.ttl_sec)
+        return token
+
+    def verify(self, token: str) -> Optional[str]:
+        if not token or "." not in token:
+            return None
+        sid, sig = token.split(".", 1)
+        if not sid or not hmac.compare_digest(self._sign(sid), sig):
+            return None
+        if self._redis is not None:
+            try:
+                val = self._redis.get(f"ftu_qc:sess:{sid}")
+                return str(val) if val else None
+            except RedisError:
+                pass
+        with self._lock:
+            item = self._mem.get(sid)
+            if not item:
+                return None
+            user, exp = item
+            if exp <= time.time():
+                del self._mem[sid]
+                return None
+            return user
+
+    def revoke(self, token: str) -> None:
+        if not token or "." not in token:
+            return
+        sid = token.split(".", 1)[0]
+        if self._redis is not None:
+            try:
+                self._redis.delete(f"ftu_qc:sess:{sid}")
+            except RedisError:
+                pass
+        with self._lock:
+            self._mem.pop(sid, None)
+
+
 RATE_LIMITER = SlidingWindowRateLimiter(RATE_LIMIT_PER_MIN, redis_client=REDIS_CLIENT)
+LOGIN_LIMITER = SlidingWindowRateLimiter(10, redis_client=REDIS_CLIENT)
 CACHE = RedisResponseCache(redis_client=REDIS_CLIENT, ttl_sec=REDIS_CACHE_TTL_SEC)
+SESSIONS = SessionManager(APP_SECRET_KEY, ttl_sec=SESSION_TTL_SEC, redis_client=REDIS_CLIENT)
 
 
 @asynccontextmanager
@@ -255,14 +328,15 @@ async def lifespan(_app: FastAPI):
         raise RuntimeError("Refusing to start in production mode with default placeholder DATABASE_URL credentials.")
     if ENV_MODE == "production" and "ftu_qc_redis_secret_change_me" in REDIS_URL:
         raise RuntimeError("Refusing to start in production mode with default placeholder REDIS_URL credentials.")
-    admin_fp = hashlib.sha256(ADMIN_API_KEY.encode("utf-8")).hexdigest()[:12] if ADMIN_API_KEY else "disabled"
+    if ENV_MODE == "production" and AUTH_REQUIRED and ADMIN_PASSWORD in {"", "ftu_qc_admin_change_me", "ftu_qc_demo"}:
+        raise RuntimeError("Refusing to start in production mode with default placeholder ADMIN_PASSWORD.")
     emit_log(
         "INFO",
         "server_startup",
         env_mode=ENV_MODE,
+        auth_required=AUTH_REQUIRED,
+        admin_username=ADMIN_USERNAME,
         docs_enabled=ENABLE_DOCS,
-        admin_key_sha256_prefix=admin_fp,
-        require_key_for_writes=REQUIRE_API_KEY_FOR_WRITES,
         rate_limit_per_min=RATE_LIMIT_PER_MIN,
         redis_enabled=REDIS_CLIENT is not None,
         redis_connected=CACHE.ping(),
@@ -288,9 +362,17 @@ if CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
+        allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
+        allow_headers=["Content-Type", "X-Request-ID"],
     )
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
 
 
 def _clean_text(val: str, field_name: str, max_len: int = 500) -> str:
@@ -432,16 +514,6 @@ def _origin_allowed(request: Request, trusted_proxy: bool) -> bool:
     return src_host == eff_host or src_host in CORS_HOSTNAMES
 
 
-def _requires_admin_key(request: Request) -> bool:
-    if not ADMIN_API_KEY:
-        return False
-    if request.url.path in PRIVILEGED_PATHS and request.method == "POST":
-        return True
-    if REQUIRE_API_KEY_FOR_WRITES and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-        return True
-    return False
-
-
 def _attach_security_headers(response, request: Request, req_id: str, trusted_proxy: bool) -> None:
     path = request.url.path
     response.headers["X-Request-ID"] = req_id
@@ -558,15 +630,15 @@ async def iso_security_middleware(request: Request, call_next):
                 emit_log("WARNING", "unsupported_media_type", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=415)
                 return resp
 
-    if _requires_admin_key(request):
-        provided = request.headers.get("x-api-key", "")
-        if not provided or not hmac.compare_digest(provided.encode("utf-8"), ADMIN_API_KEY.encode("utf-8")):
+    if AUTH_REQUIRED and path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+        sess_user = SESSIONS.verify(request.cookies.get(SESSION_COOKIE_NAME, ""))
+        if not sess_user:
             resp = JSONResponse(
                 status_code=401,
-                content={"error": "Unauthorized: invalid or missing X-API-Key", "request_id": req_id},
+                content={"error": "Vui lòng đăng nhập để tiếp tục", "code": "AUTH_REQUIRED", "request_id": req_id},
             )
             _attach_security_headers(resp, request, req_id, trusted_proxy)
-            emit_log("WARNING", "auth_failed", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=401)
+            emit_log("WARNING", "auth_required", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=401)
             return resp
 
     try:
@@ -662,6 +734,55 @@ def is_migrated(conn) -> bool:
 @app.get("/", include_in_schema=False)
 def root():
     return FileResponse(STATIC_INDEX)
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    user = SESSIONS.verify(request.cookies.get(SESSION_COOKIE_NAME, "")) if AUTH_REQUIRED else ADMIN_USERNAME
+    return {
+        "authenticated": bool(user) if AUTH_REQUIRED else True,
+        "username": user,
+        "auth_required": AUTH_REQUIRED,
+    }
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginRequest, request: Request):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
+    ip, trusted_proxy = _client_ip(request)
+    if not LOGIN_LIMITER.allow(f"login:{ip}"):
+        emit_log("WARNING", "login_rate_limited", request_id=req_id, client_ip=ip)
+        return JSONResponse(status_code=429, content={"error": "Quá nhiều lần thử đăng nhập, vui lòng đợi 1 phút", "request_id": req_id})
+
+    user_ok = hmac.compare_digest(body.username.strip().encode("utf-8"), ADMIN_USERNAME.encode("utf-8"))
+    pass_ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(body.password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
+    if not (user_ok and pass_ok):
+        emit_log("WARNING", "login_failed", request_id=req_id, client_ip=ip, username=body.username.strip()[:32])
+        return JSONResponse(status_code=401, content={"error": "Sai tên đăng nhập hoặc mật khẩu", "request_id": req_id})
+
+    token = SESSIONS.create(ADMIN_USERNAME)
+    resp = JSONResponse({"authenticated": True, "username": ADMIN_USERNAME})
+    is_https = (request.url.scheme == "https") or (trusted_proxy and request.headers.get("x-forwarded-proto", "").lower() == "https")
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SEC,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    emit_log("INFO", "login_success", request_id=req_id, client_ip=ip, username=ADMIN_USERNAME)
+    return resp
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    token = request.cookies.get(SESSION_COOKIE_NAME, "")
+    SESSIONS.revoke(token)
+    resp = JSONResponse({"authenticated": False})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
 
 
 @app.get("/api/health")

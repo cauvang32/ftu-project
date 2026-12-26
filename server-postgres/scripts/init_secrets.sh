@@ -12,21 +12,19 @@ DEFAULT_OUT="$(cd "$SCRIPT_DIR/.." && pwd)/.env"
 OUT_FILE="$DEFAULT_OUT"
 MODE="prod"
 DOMAIN=""
-STRICT_WRITES="false"
-WITH_ADMIN_KEY="false"
+ADMIN_USER="admin"
+ADMIN_PASS=""
 FORCE="false"
-SHOW_ADMIN_KEY="false"
 
 usage() {
   cat <<'EOF'
 Sử dụng: ./scripts/init_secrets.sh [tùy chọn]
-  --out <path>         Đường dẫn file .env đầu ra (mặc định: server-postgres/.env)
-  --mode prod|demo     Chế độ bảo mật (mặc định: prod)
-  --domain <hostname>  Tên miền HTTPS sau NPMplus (vd: qc.ftu.edu.vn)
-  --strict-writes      Bật REQUIRE_API_KEY_FOR_WRITES=true
-  --with-admin-key     Sinh ADMIN_API_KEY ngay cả ở chế độ demo
-  --show-admin-key     In ADMIN_API_KEY ra stdout sau khi tạo (cẩn thận shell history)
-  --force              Ghi đè nếu file .env đã tồn tại
+  --out <path>          Đường dẫn file .env đầu ra (mặc định: server-postgres/.env)
+  --mode prod|demo      Chế độ bảo mật (mặc định: prod)
+  --domain <hostname>   Tên miền HTTPS sau NPMplus (vd: qc.ftu.edu.vn)
+  --admin-user <user>   Tên đăng nhập trang quản trị (mặc định: admin)
+  --admin-pass <pass>   Mật khẩu đăng nhập (mặc định tự sinh ngẫu nhiên ở mode prod)
+  --force               Ghi đè nếu file .env đã tồn tại
 EOF
 }
 
@@ -35,9 +33,8 @@ while [[ $# -gt 0 ]]; do
     --out) OUT_FILE="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --domain) DOMAIN="$2"; shift 2 ;;
-    --strict-writes) STRICT_WRITES="true"; shift ;;
-    --with-admin-key) WITH_ADMIN_KEY="true"; shift ;;
-    --show-admin-key) SHOW_ADMIN_KEY="true"; shift ;;
+    --admin-user) ADMIN_USER="$2"; shift 2 ;;
+    --admin-pass) ADMIN_PASS="$2"; shift 2 ;;
     --force) FORCE="true"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Tham số không hợp lệ: $1" >&2; usage >&2; exit 1 ;;
@@ -73,14 +70,12 @@ PG_PASS="$(gen_hex 16)"
 REDIS_PASS="$(gen_hex 16)"
 APP_SECRET="$(gen_hex 32)"
 
-if [[ "$MODE" == "prod" || "$WITH_ADMIN_KEY" == "true" ]]; then
-  ADMIN_KEY="$(gen_urlsafe 36)"
-else
-  ADMIN_KEY=""
-fi
-
 if [[ "$MODE" == "prod" ]]; then
   ENV_MODE="production"
+  AUTH_REQUIRED="true"
+  if [[ -z "$ADMIN_PASS" ]]; then
+    ADMIN_PASS="$(gen_urlsafe 18)"
+  fi
   ENABLE_DOCS="false"
   ENABLE_HSTS="true"
   APP_BIND_IP="127.0.0.1"
@@ -94,6 +89,10 @@ if [[ "$MODE" == "prod" ]]; then
   fi
 else
   ENV_MODE="demo"
+  AUTH_REQUIRED="false"
+  if [[ -z "$ADMIN_PASS" ]]; then
+    ADMIN_PASS="ftu_qc_demo"
+  fi
   ENABLE_DOCS="true"
   ENABLE_HSTS="false"
   APP_BIND_IP="127.0.0.1"
@@ -117,12 +116,13 @@ REDIS_CACHE_TTL_SEC=30
 APP_BIND_IP=${APP_BIND_IP}
 APP_PORT=8313
 
-# Runtime Hardening (ISO/IEC 27001 & NPMplus + CrowdSec Edge)
+# Login & Runtime Hardening (NPMplus + CrowdSec Edge)
 ENV_MODE=${ENV_MODE}
+AUTH_REQUIRED=${AUTH_REQUIRED}
+ADMIN_USERNAME=${ADMIN_USER}
+ADMIN_PASSWORD=${ADMIN_PASS}
+SESSION_TTL_SEC=43200
 APP_SECRET_KEY=${APP_SECRET}
-ADMIN_API_KEY=${ADMIN_KEY}
-AUTO_GEN_ADMIN_KEY=false
-REQUIRE_API_KEY_FOR_WRITES=${STRICT_WRITES}
 ENABLE_DOCS=${ENABLE_DOCS}
 ENABLE_HSTS=${ENABLE_HSTS}
 ALLOWED_HOSTS=${ALLOWED_HOSTS}
@@ -137,14 +137,8 @@ EOF
 chmod 600 "$OUT_FILE"
 
 echo "Đã tạo file secrets: $OUT_FILE (mode 600, ENV_MODE=${ENV_MODE})"
-echo "  - ALLOWED_HOSTS             : ${ALLOWED_HOSTS}"
-echo "  - ENABLE_DOCS               : ${ENABLE_DOCS}"
-echo "  - ENABLE_HSTS               : ${ENABLE_HSTS}"
-echo "  - REQUIRE_API_KEY_FOR_WRITES: ${STRICT_WRITES}"
-if [[ -n "$ADMIN_KEY" ]]; then
-  if [[ "$SHOW_ADMIN_KEY" == "true" ]]; then
-    echo "  - ADMIN_API_KEY             : ${ADMIN_KEY}"
-  else
-    echo "  - ADMIN_API_KEY             : <đã sinh an toàn trong ${OUT_FILE}>"
-  fi
-fi
+echo "  - AUTH_REQUIRED  : ${AUTH_REQUIRED} (user=${ADMIN_USER})"
+echo "  - ALLOWED_HOSTS  : ${ALLOWED_HOSTS}"
+echo "  - ENABLE_DOCS    : ${ENABLE_DOCS}"
+echo "  - ENABLE_HSTS    : ${ENABLE_HSTS}"
+echo "  - Mật khẩu quản trị & DB đã được lưu an toàn trong ${OUT_FILE}."

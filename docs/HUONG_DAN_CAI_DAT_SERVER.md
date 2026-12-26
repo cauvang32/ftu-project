@@ -55,10 +55,9 @@ chmod +x scripts/init_secrets.sh
 ```
 
 ### Các tùy chọn thường dùng của `init_secrets.sh`
-- `--mode prod`: đặt `ENV_MODE=production` (bắt buộc mật khẩu DB và Redis khác giá trị mẫu), `ENABLE_DOCS=false` (tắt Swagger `/docs`), `ENABLE_HSTS=true`, `RATE_LIMIT_PER_MIN=120`, sinh tự động `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `ADMIN_API_KEY` và `APP_SECRET_KEY`.
-- `--mode demo`: mở sẵn Swagger `/docs`, không bắt buộc `X-API-Key` trên `/api/reset|migrate|tests` để dễ bấm thử khi thuyết trình.
-- `--strict-writes`: bật `REQUIRE_API_KEY_FOR_WRITES=true` (mọi thao tác `POST` ghi dữ liệu đều đòi header `X-API-Key`).
-- `--show-admin-key`: in `ADMIN_API_KEY` ra màn hình khi vừa sinh (hoặc đọc lại trực tiếp từ `.env`).
+- `--mode prod`: đặt `ENV_MODE=production` (`AUTH_REQUIRED=true` bật trang đăng nhập), `ENABLE_DOCS=false`, `ENABLE_HSTS=true`, `RATE_LIMIT_PER_MIN=120`, sinh tự động `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `ADMIN_PASSWORD` và `APP_SECRET_KEY`.
+- `--mode demo`: đặt `AUTH_REQUIRED=false` (vào thẳng giao diện không cần đăng nhập) và mở Swagger `/docs`.
+- `--admin-user <user>` & `--admin-pass <pass>`: đặt sẵn tài khoản/mật khẩu trang đăng nhập.
 - `--force`: ghi đè tệp `.env` cũ.
 
 ---
@@ -135,7 +134,7 @@ docker compose restart npmplus
 ```bash
 docker compose exec web python /tests/run_checks.py
 ```
-*(Nếu đã bật `ADMIN_API_KEY` trong `.env`, container `web` tự đọc biến này và `run_checks.py` tự gửi kèm header `X-API-Key`.)*
+*(Nếu đã bật `AUTH_REQUIRED=true` trong `.env`, `run_checks.py` tự động đăng nhập qua `/api/auth/login` bằng `ADMIN_USERNAME`/`ADMIN_PASSWORD` trong container.)*
 
 ### 6.2. Xem log bảo mật JSON có cấu trúc
 ```bash
@@ -153,11 +152,7 @@ gunzip -c backup_ftu_qc_2026-12-26.sql.gz | docker compose exec -T db psql -U ft
 ```
 
 ### 6.4. Reset dữ liệu Demo về trạng thái sạch ban đầu
-- Nếu ở chế độ `demo`: bấm nút **Reset Demo DB** trên giao diện hoặc `curl -fsS -X POST http://127.0.0.1:8313/api/reset`.
-- Nếu ở chế độ `prod` có `ADMIN_API_KEY`:
-  ```bash
-  curl -fsS -X POST -H "X-API-Key: <ADMIN_API_KEY>" http://127.0.0.1:8313/api/reset
-  ```
+- Bấm nút **Reset Demo** trên thanh tiêu đề Web UI, hoặc đăng nhập qua `/api/auth/login` rồi gọi `POST /api/reset`.
 
 ### 6.5. Xoay vòng Secrets (Secret Rotation)
 ```bash

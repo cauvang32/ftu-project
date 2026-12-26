@@ -8,22 +8,16 @@
   :root {
     --canvas: #f6f5f1;
     --surface: #ffffff;
-    --surface-sub: #fbfaf7;
-    --sidebar: #15181e;
-    --sidebar-hover: #1f242d;
-    --sidebar-active: #272d38;
-    --sidebar-border: #262b35;
-    --sidebar-ink: #e5e7eb;
-    --sidebar-muted: #8b93a1;
-    --crimson: #a6192e;
-    --crimson-dark: #841223;
-    --crimson-tint: #fdf2f4;
-    --crimson-border: #f2c6cd;
+    --surface-sub: #faf9f6;
     --ink: #17191c;
     --ink-2: #3d434d;
     --muted: #646c78;
     --border: #e2dfd8;
     --border-strong: #cfc9be;
+    --crimson: #a6192e;
+    --crimson-dark: #841223;
+    --crimson-tint: #fdf2f4;
+    --crimson-border: #f2c6cd;
     --ok: #166534;
     --ok-bg: #eef7f1;
     --ok-border: #b8dfc4;
@@ -36,7 +30,6 @@
     --info: #1e40af;
     --info-bg: #eff4ff;
     --info-border: #c5d6fc;
-    --r-xs: 3px;
     --r-sm: 4px;
     --r-md: 6px;
     --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Roboto, Arial, sans-serif;
@@ -44,331 +37,207 @@
   }
 
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  html, body { margin: 0; min-height: 100%; }
   body {
     font-family: var(--sans);
     background: var(--canvas);
     color: var(--ink);
-    font-size: 13.5px;
+    font-size: 14px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
+  .hidden { display: none !important; }
 
-  /* App Shell */
-  .shell {
-    display: flex;
+  /* Login Screen */
+  .login-wrap {
     min-height: 100vh;
-  }
-  .sidebar {
-    width: 256px;
-    flex-shrink: 0;
-    background: var(--sidebar);
-    color: var(--sidebar-ink);
-    border-right: 1px solid var(--sidebar-border);
-    display: flex;
-    flex-direction: column;
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    z-index: 30;
-    transition: width .16s ease;
-  }
-  .sidebar.collapsed { width: 64px; }
-  .sidebar.collapsed .sb-hide { display: none; }
-  .sidebar.collapsed .sb-brand { justify-content: center; padding: 14px 8px; }
-  .sidebar.collapsed .nav-item { justify-content: center; padding: 10px 8px; }
-  .sidebar.collapsed .sb-dock { align-items: center; padding: 12px 8px; }
-
-  .sb-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--sidebar-border);
+    justify-content: center;
+    padding: 24px 16px;
+    border-top: 4px solid var(--crimson);
+  }
+  .login-card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 28px 26px 24px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  }
+  .login-hd {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
   }
   .crest {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     flex-shrink: 0;
     border-radius: var(--r-sm);
     background: var(--crimson);
     color: #fff;
     display: grid;
     place-items: center;
-    border: 1px solid rgba(255,255,255,0.18);
   }
-  .sb-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: #fff;
-    letter-spacing: -0.01em;
-    line-height: 1.25;
-  }
-  .sb-sub {
-    font-size: 11px;
-    color: var(--sidebar-muted);
-    font-family: var(--mono);
-  }
-
-  .sb-nav {
-    flex: 1;
-    padding: 14px 10px;
-    overflow-y: auto;
-  }
-  .sb-group-lbl {
-    font-size: 10.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--sidebar-muted);
-    padding: 0 8px 6px;
-  }
-  .nav-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    margin-bottom: 3px;
-    border: 1px solid transparent;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: #c8ced8;
-    font-size: 13px;
-    font-weight: 500;
-    text-align: left;
-    cursor: pointer;
-    transition: background .12s, color .12s, border-color .12s;
-  }
-  .nav-item:hover { background: var(--sidebar-hover); color: #fff; }
-  .nav-item.active {
-    background: var(--sidebar-active);
-    color: #fff;
+  .login-hd h1 { margin: 0; font-size: 16px; line-height: 1.3; }
+  .login-hd p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .field { margin-bottom: 14px; }
+  .field label {
+    display: block;
+    font-size: 12.5px;
     font-weight: 600;
-    border-color: #343b49;
-    box-shadow: inset 3px 0 0 var(--crimson);
+    color: var(--ink-2);
+    margin-bottom: 5px;
   }
-  .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.9; }
-  .nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .nav-count {
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 1px 6px;
-    border-radius: var(--r-xs);
-    background: rgba(255,255,255,0.08);
-    color: #d1d5db;
-    font-variant-numeric: tabular-nums;
-  }
-  .nav-item.active .nav-count { background: var(--crimson); color: #fff; }
-
-  .sb-dock {
-    padding: 12px;
-    border-top: 1px solid var(--sidebar-border);
+  .field input { width: 100%; padding: 9px 11px; font-size: 13.5px; }
+  .login-foot {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
     display: flex;
-    flex-direction: column;
+    justify-content: space-between;
     gap: 8px;
-    background: #111318;
   }
-  .status-line {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 11.5px;
-    color: #cbd2dc;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #22c55e;
-    flex-shrink: 0;
-  }
-  .dot.warn { background: #eab308; }
-  .sb-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 5px 8px;
-    border-radius: var(--r-sm);
-    font-size: 11px;
-    font-family: var(--mono);
-    background: #1b2029;
-    border: 1px solid #2a3140;
-    color: #d1d5db;
-  }
-  .sb-pill.ok { border-color: #215736; background: #12281b; color: #86efac; }
-  .sb-pill.warn { border-color: #6b4914; background: #261b0b; color: #fde68a; }
-  .sb-actions {
-    display: flex;
-    gap: 6px;
-  }
-  .sb-btn {
-    flex: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 6px 8px;
-    border-radius: var(--r-sm);
-    border: 1px solid #303746;
-    background: #1b2029;
-    color: #e5e7eb;
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .sb-btn:hover { background: #262c38; border-color: #465066; }
-  .sb-btn.danger { border-color: #69232d; background: #2d1217; color: #fecdd3; }
-  .sb-btn.danger:hover { background: var(--crimson-dark); color: #fff; border-color: var(--crimson); }
 
-  /* Workspace */
-  .workspace {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  /* Header & Tabs */
   .topbar {
-    height: 52px;
     background: var(--surface);
+    border-top: 3px solid var(--crimson);
     border-bottom: 1px solid var(--border);
-    padding: 0 22px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
     position: sticky;
     top: 0;
     z-index: 20;
   }
-  .tb-left {
+  .topbar-inner {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 10px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    min-width: 0;
   }
-  .crumb {
+  .brand-title { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.25; }
+  .brand-sub { font-size: 12px; color: var(--muted); }
+  .hdr-right {
     display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .crumb .org { color: var(--muted); font-weight: 500; }
-  .crumb .sep { color: var(--border-strong); }
-  .crumb .cur { color: var(--ink); font-weight: 700; }
-
-  .tb-right {
-    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    flex-shrink: 0;
   }
-  .ref-chip {
+  .pill-stat {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 4px 9px;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
+    font-size: 12px;
     background: var(--surface-sub);
     border: 1px solid var(--border);
-    font-size: 11.5px;
     color: var(--ink-2);
-    font-variant-numeric: tabular-nums;
   }
-  .kbd {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    padding: 1px 5px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-xs);
-    background: var(--surface-sub);
-    color: var(--muted);
+  .pill-stat.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+  .pill-stat.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #16a34a;
   }
+  .dot.warn { background: #d97706; }
 
-  .main {
-    width: 100%;
-    max-width: 1380px;
+  .tabbar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .tabbar-inner {
+    max-width: 1220px;
     margin: 0 auto;
-    padding: 20px 24px 48px;
+    padding: 0 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tab-btn {
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 11px 15px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color .12s, border-color .12s, background .12s;
+  }
+  .tab-btn:hover { color: var(--ink); background: var(--surface-sub); }
+  .tab-btn.active { color: var(--crimson); border-bottom-color: var(--crimson); }
+
+  /* Workspace */
+  .main {
+    max-width: 1220px;
+    margin: 20px auto 48px;
+    padding: 0 20px;
   }
   .panel { display: none; }
   .panel.active { display: block; }
 
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: -0.015em;
-    color: var(--ink);
-  }
-  .page-head p {
-    margin: 2px 0 0;
-    font-size: 12.5px;
-    color: var(--muted);
-  }
-
   /* Buttons & Inputs */
-  button.btn, .btn {
+  .btn, button.btn {
     font-family: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 6px 12px;
-    font-size: 12.5px;
+    padding: 7px 13px;
+    font-size: 13px;
     font-weight: 600;
     border-radius: var(--r-sm);
     border: 1px solid var(--border-strong);
     background: var(--surface);
     color: var(--ink);
     cursor: pointer;
-    transition: background .12s, border-color .12s;
     white-space: nowrap;
+    transition: background .12s, border-color .12s;
   }
   .btn:hover:not(:disabled) { background: var(--surface-sub); border-color: #aeb6c2; }
-  .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn.primary { background: var(--crimson); border-color: var(--crimson); color: #fff; }
   .btn.primary:hover:not(:disabled) { background: var(--crimson-dark); border-color: var(--crimson-dark); }
-  .btn.dark { background: var(--ink); border-color: var(--ink); color: #fff; }
-  .btn.dark:hover:not(:disabled) { background: #2d323b; }
   .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
   .btn.ok:hover:not(:disabled) { background: #125329; }
   .btn.danger { background: var(--surface); border-color: var(--err-border); color: var(--err); }
   .btn.danger:hover:not(:disabled) { background: var(--err-bg); border-color: var(--err); }
-  .btn.sm { padding: 4px 9px; font-size: 11.5px; }
-  .btn.icon-only { padding: 5px 7px; }
-  .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .btn.block { width: 100%; }
 
-  input[type="text"], input[type="number"], input[type="search"], select {
+  input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
     font-family: inherit;
-    font-size: 12.5px;
-    padding: 6px 10px;
+    font-size: 13px;
+    padding: 7px 10px;
     border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
     background: var(--surface);
     color: var(--ink);
     outline: none;
-    transition: border-color .12s, box-shadow .12s;
   }
   input:focus, select:focus {
     border-color: var(--crimson);
     box-shadow: 0 0 0 2px rgba(166, 25, 46, 0.12);
   }
 
-  /* Hairline Metric Strip (Linear / Stripe institutional style) */
+  /* KPI Strip & Cards */
   .kpi-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -379,35 +248,34 @@
     overflow: hidden;
   }
   .kpi-cell {
-    padding: 14px 18px;
+    padding: 15px 18px;
     border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
   }
   .kpi-cell:last-child { border-right: none; }
-  .kpi-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
+  .kpi-lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
   .kpi-num {
     font-size: 26px;
     font-weight: 700;
-    color: var(--ink);
+    margin-top: 3px;
     line-height: 1.15;
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
   }
   .kpi-num.alert-txt { color: var(--crimson); }
-  .kpi-sub { font-size: 11.5px; color: var(--muted); }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 
-  /* Cards & Grids */
+  .quick-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+  }
+
   .grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -431,49 +299,46 @@
     justify-content: space-between;
     gap: 10px;
   }
-  .card-title {
-    font-size: 13.5px;
-    font-weight: 700;
-    color: var(--ink);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+  .card-title { font-size: 14px; font-weight: 700; color: var(--ink); }
   .card-bd { padding: 14px 16px; }
 
   /* Distribution Bars */
   .dist-list { display: flex; flex-direction: column; gap: 10px; }
-  .dist-row { display: flex; flex-direction: column; gap: 4px; }
   .dist-meta {
     display: flex;
-    align-items: baseline;
     justify-content: space-between;
     font-size: 12.5px;
+    margin-bottom: 4px;
   }
-  .dist-lbl { display: flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink); }
-  .dist-val {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--ink-2);
-    font-variant-numeric: tabular-nums;
-  }
-  .bar-track {
-    height: 7px;
-    border-radius: var(--r-xs);
-    background: #efede8;
-    overflow: hidden;
-  }
-  .bar-fill {
-    height: 100%;
-    border-radius: var(--r-xs);
-    background: var(--crimson);
-    transition: width .25s ease;
-  }
+  .dist-val { font-family: var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .bar-track { height: 7px; border-radius: 3px; background: #efede8; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 3px; background: var(--crimson); }
   .bar-fill.s-completed { background: #166534; }
   .bar-fill.s-forwarded { background: #6b21a8; }
   .bar-fill.s-processing { background: #b45309; }
   .bar-fill.s-need_info { background: #b91c1c; }
   .bar-fill.s-received { background: #1d4ed8; }
+
+  /* Collapsible Details */
+  details.box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    margin-bottom: 16px;
+  }
+  details.box > summary {
+    padding: 12px 16px;
+    font-weight: 700;
+    font-size: 13.5px;
+    cursor: pointer;
+    background: var(--surface-sub);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.box[open] > summary { border-bottom: 1px solid var(--border); }
+  .details-body { padding: 14px 16px; }
 
   /* Segmented Control */
   .seg {
@@ -487,34 +352,21 @@
     border: none;
     background: transparent;
     padding: 4px 10px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--ink-2);
     border-radius: 3px;
     cursor: pointer;
   }
-  .seg button.active {
-    background: var(--surface);
-    color: var(--crimson);
-    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
-  }
+  .seg button.active { background: var(--surface); color: var(--crimson); }
 
   /* Visual ERD Explorer */
-  .erd-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
   .erd-focus-bar {
     padding: 9px 12px;
     border-radius: var(--r-sm);
     background: var(--crimson-tint);
     border: 1px solid var(--crimson-border);
-    font-size: 12px;
-    color: var(--ink);
+    font-size: 12.5px;
     margin-bottom: 12px;
     display: flex;
     flex-wrap: wrap;
@@ -522,120 +374,63 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .erd-layers { display: flex; flex-direction: column; gap: 16px; }
+  .erd-layers { display: flex; flex-direction: column; gap: 14px; }
   .erd-layer-hd {
     font-size: 11px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--muted);
-    padding-bottom: 6px;
+    padding-bottom: 5px;
     border-bottom: 1px solid var(--border);
-    margin-bottom: 10px;
+    margin-bottom: 8px;
     display: flex;
-    align-items: center;
     justify-content: space-between;
   }
   .erd-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 10px;
   }
   .erd-tbl {
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     background: var(--surface);
-    overflow: hidden;
     cursor: pointer;
-    transition: border-color .12s, box-shadow .12s, opacity .12s;
+    overflow: hidden;
   }
-  .erd-tbl:hover { border-color: var(--border-strong); }
-  .erd-tbl.selected {
-    border-color: var(--crimson);
-    box-shadow: 0 0 0 2px rgba(166, 25, 46, 0.14);
-  }
+  .erd-tbl.selected { border-color: var(--crimson); box-shadow: 0 0 0 2px rgba(166, 25, 46, 0.14); }
   .erd-tbl.related { border-color: #1d4ed8; background: #fbfcff; }
   .erd-tbl.dimmed { opacity: 0.42; }
   .erd-tbl-hd {
-    padding: 7px 10px;
+    padding: 6px 10px;
     background: var(--surface-sub);
     border-bottom: 1px solid var(--border);
     display: flex;
-    align-items: center;
     justify-content: space-between;
     font-family: var(--mono);
     font-size: 12px;
     font-weight: 700;
-    color: var(--ink);
   }
-  .erd-tbl.selected .erd-tbl-hd { background: var(--crimson-tint); color: var(--crimson-dark); }
   .erd-cols { padding: 4px 0; }
   .erd-col {
     display: flex;
-    align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 2.5px 10px;
+    padding: 2px 10px;
     font-size: 11.5px;
-  }
-  .erd-col-name {
     font-family: var(--mono);
-    color: var(--ink-2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .erd-col-meta { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .erd-type { font-family: var(--mono); font-size: 10px; color: var(--muted); }
-  .ktag {
-    font-family: var(--mono);
-    font-size: 9.5px;
-    font-weight: 700;
-    padding: 0 4px;
-    border-radius: 2px;
-  }
-  .ktag.pk { background: #fef3c7; color: #92400e; border: 1px solid #f5d08a; }
-  .ktag.fk { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+  .ktag { font-size: 9.5px; font-weight: 700; padding: 0 4px; border-radius: 2px; margin-left: 3px; }
+  .ktag.pk { background: #fef3c7; color: #92400e; }
+  .ktag.fk { background: #dbeafe; color: #1e40af; }
 
-  /* Stepper */
-  .stepper {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-  .step-box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-  }
-  .step-num {
-    width: 24px;
-    height: 24px;
-    border-radius: var(--r-sm);
-    background: var(--crimson-tint);
-    color: var(--crimson);
-    border: 1px solid var(--crimson-border);
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-  }
-  .step-title { font-size: 12.5px; font-weight: 700; color: var(--ink); }
-  .step-desc { font-size: 11px; color: var(--muted); }
-
-  /* Tables */
-  .tbl-wrap { overflow-x: auto; max-height: 460px; }
+  /* Tables & Tags */
+  .tbl-wrap { overflow-x: auto; max-height: 450px; }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
   }
   th, td {
@@ -647,38 +442,28 @@
   th {
     position: sticky;
     top: 0;
-    z-index: 2;
     background: var(--surface-sub);
     color: var(--ink-2);
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
-    white-space: nowrap;
     border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
   }
   td.num, th.num { text-align: right; font-family: var(--mono); }
   tbody tr:hover td { background: #faf8f4; }
 
-  /* Semantic Status Tags (non-pill institutional badges) */
   .tag {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     padding: 2px 7px;
-    border-radius: var(--r-xs);
-    font-size: 11px;
+    border-radius: 3px;
+    font-size: 11.5px;
     font-weight: 600;
     font-family: var(--mono);
     border: 1px solid transparent;
     white-space: nowrap;
-  }
-  .tag::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
   }
   .tag.received { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
   .tag.processing { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
@@ -686,13 +471,10 @@
   .tag.forwarded { background: #f5f0ff; color: #6b21a8; border-color: #decffa; }
   .tag.completed, .tag.pass { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
   .tag.neutral { background: var(--surface-sub); color: var(--ink-2); border-color: var(--border); }
-  .tag.neutral::before { display: none; }
 
-  /* Identity Banner & Alerts */
   .id-strip {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     justify-content: space-between;
     gap: 10px;
     padding: 10px 14px;
@@ -702,23 +484,19 @@
     border-left: 3px solid var(--ok);
     border-radius: var(--r-sm);
   }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: 11.5px;
     padding: 2px 7px;
-    border-radius: var(--r-xs);
+    border-radius: 3px;
     background: var(--surface);
     border: 1px solid var(--border-strong);
-    color: var(--ink-2);
   }
-  .chip.diff-add { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); font-weight: 600; }
-
   .callout {
     padding: 10px 14px;
     border-radius: var(--r-sm);
     margin: 10px 0;
-    font-size: 12.5px;
+    font-size: 13px;
     border: 1px solid;
     border-left-width: 3px;
   }
@@ -726,13 +504,12 @@
   .callout.err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); border-left-color: var(--err); }
   .callout.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); border-left-color: var(--warn); }
 
-  /* Code / SQL Viewer */
+  /* Code Box */
   pre.code-box {
     background: #14171d;
     color: #e4e7ec;
     padding: 12px 14px;
     border-radius: var(--r-sm);
-    border: 1px solid #262b35;
     font-family: var(--mono);
     font-size: 12px;
     line-height: 1.55;
@@ -747,23 +524,26 @@
   .sql-num { color: #fcd34d; }
   .sql-cmt { color: #6b7280; font-style: italic; }
 
-  /* Query Workbench Split */
+  /* Query Workbench */
   .q-layout {
     display: grid;
-    grid-template-columns: 330px minmax(0, 1fr);
+    grid-template-columns: 310px minmax(0, 1fr);
     gap: 16px;
     align-items: start;
   }
-  .q-sidebar {
-    position: sticky;
-    top: 72px;
-  }
   .q-list {
-    max-height: 540px;
+    max-height: 520px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .q-group-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 8px 0 4px;
   }
   .q-item {
     display: flex;
@@ -778,110 +558,62 @@
     color: var(--ink);
     font-size: 12.5px;
     cursor: pointer;
-    transition: background .1s, border-color .1s;
   }
   .q-item:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--border-strong); }
-  .q-item.active {
-    background: var(--crimson-tint);
-    border-color: var(--crimson);
-    color: var(--crimson-dark);
-  }
+  .q-item.active { background: var(--crimson-tint); border-color: var(--crimson); color: var(--crimson-dark); }
   .q-item:disabled { opacity: 0.55; cursor: not-allowed; }
   .q-code {
     font-family: var(--mono);
     font-size: 11px;
     font-weight: 700;
     padding: 1px 5px;
-    border-radius: var(--r-xs);
+    border-radius: 3px;
     background: #efede8;
-    color: var(--ink);
     flex-shrink: 0;
   }
   .q-item.active .q-code { background: var(--crimson); color: #fff; }
 
-  /* Segmented Progress Bar (Tests) */
-  .prog-bar {
-    display: flex;
-    height: 8px;
-    border-radius: var(--r-xs);
-    overflow: hidden;
-    background: #eceae3;
-    margin-top: 8px;
-  }
+  /* Test Progress */
+  .prog-bar { display: flex; height: 8px; border-radius: 3px; overflow: hidden; background: #eceae3; margin-top: 8px; }
   .prog-ok { background: var(--ok); }
   .prog-err { background: var(--err); }
 
-  /* Command Palette & Modal */
+  /* Modal & Toast */
   .backdrop {
     position: fixed;
     inset: 0;
     background: rgba(15, 18, 24, 0.52);
     z-index: 60;
     display: none;
-    align-items: flex-start;
+    align-items: center;
     justify-content: center;
-    padding: 8vh 16px;
+    padding: 16px;
   }
   .backdrop.open { display: flex; }
   .modal-box {
     width: 100%;
-    max-width: 560px;
+    max-width: 440px;
     background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: var(--r-md);
     box-shadow: 0 20px 50px rgba(0,0,0,0.25);
     overflow: hidden;
   }
-  .cmd-input-wrap {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .cmd-input-wrap input {
-    flex: 1;
-    border: none;
-    box-shadow: none;
-    padding: 2px 0;
-    font-size: 13.5px;
-  }
-  .cmd-list { max-height: 340px; overflow-y: auto; padding: 6px; }
-  .cmd-opt {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border: none;
-    background: transparent;
-    border-radius: var(--r-sm);
-    text-align: left;
-    font-size: 12.5px;
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .cmd-opt:hover, .cmd-opt.sel { background: var(--crimson-tint); color: var(--crimson-dark); }
-  .cmd-cat { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
-
-  /* Toast Stack */
   .toast-stack {
     position: fixed;
-    right: 20px;
-    bottom: 20px;
+    right: 18px;
+    bottom: 18px;
     z-index: 80;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-width: 380px;
+    max-width: 360px;
   }
   .toast {
     padding: 10px 14px;
     border-radius: var(--r-sm);
-    background: var(--sidebar);
+    background: #17191c;
     color: #fff;
-    border: 1px solid #303746;
     border-left: 3px solid var(--crimson);
     font-size: 12.5px;
     box-shadow: 0 8px 24px rgba(0,0,0,0.2);
@@ -889,402 +621,283 @@
   .toast.ok { border-left-color: #22c55e; }
   .toast.err { border-left-color: #ef4444; }
 
-  /* Utility */
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .muted { color: var(--muted); font-size: 12px; }
-  code {
-    font-family: var(--mono);
-    font-size: 0.88em;
-    background: #efede7;
-    padding: 1px 5px;
-    border-radius: 3px;
-    color: var(--ink);
-  }
-  .mobile-only { display: none; }
+  code { font-family: var(--mono); font-size: 0.88em; background: #efede7; padding: 1px 5px; border-radius: 3px; }
 
-  @media (max-width: 1024px) {
+  @media (max-width: 960px) {
     .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kpi-cell:nth-child(2) { border-right: none; }
     .kpi-cell:nth-child(1), .kpi-cell:nth-child(2) { border-bottom: 1px solid var(--border); }
-    .q-layout { grid-template-columns: 1fr; }
-    .q-sidebar { position: static; }
-  }
-  @media (max-width: 820px) {
-    .sidebar {
-      position: fixed;
-      left: -260px;
-      transition: left .18s ease;
-    }
-    .sidebar.mobile-open { left: 0; }
-    .grid-2, .stepper { grid-template-columns: 1fr; }
-    .mobile-only { display: inline-flex; }
-    .desktop-only { display: none; }
-    .main { padding: 14px 14px 40px; }
+    .grid-2, .q-layout { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<div class="shell">
-  <!-- INSTITUTIONAL SIDEBAR -->
-  <aside class="sidebar" id="sidebar">
-    <div class="sb-brand">
+
+<!-- LOGIN PAGE -->
+<section id="loginView" class="login-wrap hidden">
+  <form class="login-card" onsubmit="submitLogin(event)">
+    <div class="login-hd">
       <div class="crest" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M4 6h16M4 12h11M4 18h7"/>
           <circle cx="18" cy="15" r="3"/>
         </svg>
       </div>
-      <div class="sb-hide">
-        <div class="sb-title">Phòng Quản lý chất lượng và Tuân thủ</div>
-        <div class="sb-sub">FTU · TINE313 · 3NF</div>
+      <div>
+        <h1>Phòng Quản lý chất lượng và Tuân thủ</h1>
+        <p>Trường ĐH Ngoại thương (FTU) · Hệ thống quản lý hồ sơ TINE313</p>
       </div>
     </div>
+    <div id="loginErr"></div>
+    <div class="field">
+      <label for="loginUser">Tên đăng nhập</label>
+      <input type="text" id="loginUser" value="admin" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="loginPass">Mật khẩu</label>
+      <input type="password" id="loginPass" autocomplete="current-password" placeholder="Nhập mật khẩu quản trị" required>
+    </div>
+    <button type="submit" class="btn primary block" id="loginBtn">Đăng nhập hệ thống</button>
+    <div class="login-foot">
+      <span id="loginEngineTxt">Đang kết nối...</span>
+      <span>Phiên đăng nhập an toàn</span>
+    </div>
+  </form>
+</section>
 
-    <nav class="sb-nav" aria-label="Điều hướng nghiệp vụ">
-      <div class="sb-group-lbl sb-hide">Không gian làm việc</div>
-      <button class="nav-item active" data-tab="0" onclick="switchTab(0, this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        <span class="nav-label sb-hide">Tổng quan &amp; ERD 3NF</span>
-        <span class="nav-count sb-hide" id="navTblCount">20</span>
-      </button>
-      <button class="nav-item" data-tab="1" onclick="switchTab(1, this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 12l2 2 4-4"/><path d="M5 4h14a1 1 0 0 1 1 1v14l-4-3-4 3-4-3-4 3V5a1 1 0 0 1 1-1z"/></svg>
-        <span class="nav-label sb-hide">Phúc khảo &amp; Phê duyệt</span>
-        <span class="nav-count sb-hide" id="navAppealCount">-</span>
-      </button>
-      <button class="nav-item" data-tab="2" onclick="switchTab(2, this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>
-        <span class="nav-label sb-hide">14 Truy vấn SQL</span>
-        <span class="nav-count sb-hide">14</span>
-      </button>
-      <button class="nav-item" data-tab="3" onclick="switchTab(3, this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-        <span class="nav-label sb-hide">Mảng 5 &amp; Auto-Test</span>
-        <span class="nav-count sb-hide">32</span>
-      </button>
-    </nav>
-
-    <div class="sb-dock">
-      <div class="status-line sb-hide">
-        <span class="dot" id="engineDot"></span>
-        <span id="engineBadge" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Đang kết nối...</span>
+<!-- MAIN APPLICATION -->
+<div id="appView" class="hidden">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="crest" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 6h16M4 12h11M4 18h7"/>
+            <circle cx="18" cy="15" r="3"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Phòng Quản lý chất lượng và Tuân thủ · FTU</div>
+          <div class="brand-sub">Hệ thống hồ sơ tập trung 3NF — Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ</div>
+        </div>
       </div>
-      <div class="sb-pill warn sb-hide" id="migBadge">
-        <span>Mảng 5: Chưa mở rộng</span>
-        <span>20 bảng</span>
-      </div>
-      <div class="sb-pill sb-hide" id="cacheDock" style="display:none;">
-        <span>Cache tầng Web</span>
-        <span id="cacheEngineTxt">-</span>
-      </div>
-      <div class="sb-actions">
-        <button class="sb-btn danger" onclick="openResetModal()" title="Đưa CSDL demo về trạng thái sạch ban đầu">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-          <span class="sb-hide">Reset DB</span>
-        </button>
-        <button class="sb-btn desktop-only" onclick="toggleSidebar()" title="Thu gọn / Mở rộng thanh bên (phím [)">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16"/></svg>
-        </button>
+      <div class="hdr-right">
+        <span class="pill-stat"><span class="dot" id="engineDot"></span><span id="engineBadge">Đang kết nối...</span></span>
+        <span class="pill-stat warn" id="migBadge">20 bảng lõi</span>
+        <button class="btn sm danger" onclick="openResetModal()">Reset Demo</button>
+        <span class="pill-stat hidden" id="userChip"></span>
+        <button class="btn sm hidden" id="logoutBtn" onclick="doLogout()">Đăng xuất</button>
       </div>
     </div>
-  </aside>
+  </header>
 
-  <!-- WORKSPACE -->
-  <div class="workspace">
-    <header class="topbar">
-      <div class="tb-left">
-        <button class="btn sm icon-only mobile-only" onclick="toggleMobileSidebar()" aria-label="Mở menu">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-        </button>
-        <div class="crumb">
-          <span class="org">FTU · QLCL &amp; Tuân thủ</span>
-          <span class="sep">/</span>
-          <span class="cur" id="crumbCurrent">Tổng quan &amp; Lược đồ ERD 3NF</span>
-        </div>
+  <nav class="tabbar" aria-label="Chức năng chính">
+    <div class="tabbar-inner">
+      <button class="tab-btn active" data-tab="0" onclick="switchTab(0, this)">1. Tổng quan</button>
+      <button class="tab-btn" data-tab="1" onclick="switchTab(1, this)">2. Phúc khảo điểm</button>
+      <button class="tab-btn" data-tab="2" onclick="switchTab(2, this)">3. Tra cứu &amp; Báo cáo (14)</button>
+      <button class="tab-btn" data-tab="3" onclick="switchTab(3, this)">4. Mở rộng &amp; Kiểm tra (32)</button>
+    </div>
+  </nav>
+
+  <main class="main">
+    <!-- TAB 0: OVERVIEW -->
+    <section class="panel active" id="tab0">
+      <div class="kpi-strip" id="kpiGrid">
+        <div class="kpi-cell"><div class="kpi-lbl">Bảng dữ liệu 3NF</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Tổng hồ sơ (fact_request)</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Đơn vị đang trễ hạn</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Minh chứng dùng chung</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
       </div>
-      <div class="tb-right">
-        <span class="ref-chip">Ngày tham chiếu: <b>2026-12-26</b></span>
-        <button class="btn sm" onclick="openCmdPalette()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-          <span>Tìm nhanh</span>
-          <span class="kbd">Ctrl+K</span>
-        </button>
-        <button class="btn sm" onclick="refreshCurrentTab()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"/></svg>
-          <span>Làm mới</span>
-        </button>
+
+      <div class="quick-bar">
+        <div class="row">
+          <b>Thao tác nhanh:</b>
+          <button class="btn sm primary" onclick="switchTab(1); quickLookup('2311110001');">Tra cứu SV &amp; Nộp phúc khảo</button>
+          <button class="btn sm" onclick="switchTab(2); runQuery('Q-05');">Xem đơn vị trễ hạn (Q-05)</button>
+          <button class="btn sm" onclick="switchTab(2); runQuery('Q-03');">Tiêu chí thiếu minh chứng (Q-03)</button>
+          <button class="btn sm ok" onclick="switchTab(3); runTests();">Chạy kiểm tra tự động (32 ca)</button>
+        </div>
+        <span class="tag neutral hidden" id="ovCacheTag"></span>
       </div>
-    </header>
 
-    <main class="main">
-      <!-- TAB 0: OVERVIEW & ERD -->
-      <section class="panel active" id="tab0">
-        <div class="page-head">
-          <div>
-            <h1>Tổng quan hệ thống CSDL tập trung</h1>
-            <p>Liên thông dữ liệu Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ · Tiếp công dân qua lớp <code>core_*</code> &amp; <code>fact_request</code>.</p>
-          </div>
-          <span class="tag neutral" id="ovCacheTag" style="display:none;"></span>
-        </div>
-
-        <div class="kpi-strip" id="kpiGrid">
-          <div class="kpi-cell"><div class="kpi-top">Bảng chuẩn 3NF</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-          <div class="kpi-cell"><div class="kpi-top">Hồ sơ trung tâm</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-          <div class="kpi-cell"><div class="kpi-top">Nhiệm vụ trễ hạn</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-          <div class="kpi-cell"><div class="kpi-top">Minh chứng N–N</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-hd">
-              <div class="card-title">Phân bố theo 5 trạng thái chuẩn khảo sát</div>
-              <span class="muted">Nguồn: <code>fact_request</code></span>
-            </div>
-            <div class="card-bd"><div class="dist-list" id="statusDist"></div></div>
-          </div>
-          <div class="card">
-            <div class="card-hd">
-              <div class="card-title">Phân bố theo mảng nghiệp vụ</div>
-              <span class="muted">4 mảng lõi + mở rộng</span>
-            </div>
-            <div class="card-bd"><div class="dist-list" id="typeDist"></div></div>
-          </div>
-        </div>
-
+      <div class="grid-2">
         <div class="card">
-          <div class="card-hd">
-            <div class="card-title">
-              <span>Lược đồ ERD chuẩn 3NF</span>
-              <span class="tag neutral" id="erdStatsTag">0 bảng · 0 quan hệ</span>
+          <div class="card-hd"><div class="card-title">Trạng thái xử lý hồ sơ</div></div>
+          <div class="card-bd"><div class="dist-list" id="statusDist"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-hd"><div class="card-title">Phân bố theo mảng nghiệp vụ</div></div>
+          <div class="card-bd"><div class="dist-list" id="typeDist"></div></div>
+        </div>
+      </div>
+
+      <details class="box">
+        <summary>
+          <span>Xem sơ đồ cấu trúc CSDL (ERD 3NF)</span>
+          <span class="tag neutral" id="erdStatsTag">Bấm để mở rộng</span>
+        </summary>
+        <div class="details-body">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+            <div class="row">
+              <div class="seg">
+                <button class="active" id="erdModeVisualBtn" onclick="setErdMode('visual')">Theo 4 tầng</button>
+                <button id="erdModeRawBtn" onclick="setErdMode('raw')">Mã Mermaid</button>
+              </div>
+              <input type="search" id="erdFilter" placeholder="Tìm bảng hoặc cột..." oninput="renderErdVisual()" style="width:220px;">
             </div>
             <div class="row">
-              <div class="seg" role="tablist">
-                <button class="active" id="erdModeVisualBtn" onclick="setErdMode('visual')">Lược đồ theo tầng</button>
-                <button id="erdModeRawBtn" onclick="setErdMode('raw')">Mã nguồn Mermaid</button>
-              </div>
               <button class="btn sm" onclick="copyErd()">Sao chép Mermaid</button>
               <button class="btn sm" onclick="downloadErd()">Tải .mmd</button>
             </div>
           </div>
-          <div class="card-bd">
-            <div id="erdVisualPane">
-              <div class="erd-toolbar">
-                <input type="search" id="erdFilter" placeholder="Lọc bảng hoặc cột (vd: fact_request, score_id)..." oninput="renderErdVisual()" style="width:300px;max-width:100%;">
-                <span class="muted">Bấm vào một bảng bất kỳ để tô sáng các bảng liên kết khóa ngoại (<code>PK / FK</code>).</span>
-              </div>
-              <div id="erdFocusBar" style="display:none;"></div>
-              <div class="erd-layers" id="erdLayers">Đang nạp metadata lược đồ...</div>
-            </div>
-            <div id="erdRawPane" style="display:none;">
-              <pre class="code-box" id="erdBox">Đang tải mã Mermaid...</pre>
-            </div>
+          <div id="erdVisualPane">
+            <div id="erdFocusBar" class="hidden"></div>
+            <div class="erd-layers" id="erdLayers">Đang tải...</div>
+          </div>
+          <div id="erdRawPane" class="hidden">
+            <pre class="code-box" id="erdBox"></pre>
           </div>
         </div>
-      </section>
+      </details>
+    </section>
 
-      <!-- TAB 1: LIVE APPEAL WORKFLOW -->
-      <section class="panel" id="tab1">
-        <div class="page-head">
-          <div>
-            <h1>Nghiệp vụ Phúc khảo điểm &amp; Kiểm chứng Trigger</h1>
-            <p>Tra cứu mã Edusoft (<code>core_identifier</code>), kiểm tra hạn 5 ngày làm việc, phối hợp Khoa và ghi vết <code>qc_audit_log</code>.</p>
+    <!-- TAB 1: APPEALS -->
+    <section class="panel" id="tab1">
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">1. Tra cứu sinh viên (Edusoft) &amp; Nộp đơn phúc khảo</div>
+          <div class="row">
+            <button class="btn sm" onclick="quickLookup('2311110001')">Nguyễn Minh Anh (2311110001)</button>
+            <button class="btn sm" onclick="quickLookup('2311110002')">Trần Đức Huy (2311110002)</button>
+            <button class="btn sm" onclick="quickLookup('GV-FTU-001')">GV-FTU-001</button>
           </div>
         </div>
+        <div class="card-bd">
+          <div class="row">
+            <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft / HRM..." style="width:250px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <button class="btn primary" onclick="doLookup()">Tra cứu</button>
+            <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Quy tắc: nộp trong <b>5 ngày làm việc</b> từ ngày công bố điểm.</span>
+          </div>
+          <div id="lookupMsg"></div>
+          <div id="lookupResult"></div>
+        </div>
+      </div>
 
-        <div class="stepper">
-          <div class="step-box">
-            <span class="step-num">1</span>
-            <div><div class="step-title">Tra cứu &amp; Nộp đơn</div><div class="step-desc">Kiểm tra hạn 5 ngày làm việc (bỏ T7/CN)</div></div>
-          </div>
-          <div class="step-box">
-            <span class="step-num">2</span>
-            <div><div class="step-title">Điều phối Khoa &amp; Kiểm tra đóng</div><div class="step-desc">Trigger chặn hoàn tất khi chưa có duyệt</div></div>
-          </div>
-          <div class="step-box">
-            <span class="step-num">3</span>
-            <div><div class="step-title">Phê duyệt &amp; Nhật ký tự động</div><div class="step-desc">Cập nhật điểm + ghi <code>qc_audit_log</code></div></div>
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">2. Danh sách đơn phúc khảo &amp; Phê duyệt</div>
+          <div class="seg" id="appealFilterSeg">
+            <button class="active" onclick="setAppealFilter('all', this)">Tất cả</button>
+            <button onclick="setAppealFilter('open', this)">Chờ xử lý</button>
+            <button onclick="setAppealFilter('completed', this)">Hoàn tất</button>
           </div>
         </div>
+        <div class="card-bd">
+          <div id="appealMsg"></div>
+          <div class="tbl-wrap"><table id="appealsTbl"></table></div>
+        </div>
+      </div>
 
+      <details class="box" id="auditDetails">
+        <summary>
+          <span>Lịch sử thay đổi điểm &amp; trạng thái tự động (<code>qc_audit_log</code>)</span>
+          <span class="tag neutral" id="auditCntTag">0 bản ghi</span>
+        </summary>
+        <div class="details-body">
+          <div class="tbl-wrap"><table id="auditTbl"></table></div>
+        </div>
+      </details>
+    </section>
+
+    <!-- TAB 2: QUERIES -->
+    <section class="panel" id="tab2">
+      <div class="q-layout">
         <div class="card">
-          <div class="card-hd">
-            <div class="card-title">Bước 1 — Tra cứu liên thông từ Edusoft / HRM / FTUGate</div>
-            <div class="row">
-              <button class="btn sm" onclick="quickLookup('2311110001')">SV 2311110001</button>
-              <button class="btn sm" onclick="quickLookup('2311110002')">SV 2311110002</button>
-              <button class="btn sm" onclick="quickLookup('GV-FTU-001')">GV-FTU-001</button>
-            </div>
-          </div>
+          <div class="card-hd"><div class="card-title">Danh mục 14 truy vấn</div></div>
           <div class="card-bd">
-            <div class="row">
-              <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft / HRM / FTUGate..." style="width:260px;" onkeydown="if(event.key==='Enter') doLookup()">
-              <button class="btn primary" onclick="doLookup()">Tra cứu</button>
-              <span class="muted">Quy tắc: Nộp trong vòng <b>5 ngày làm việc</b> kể từ ngày công bố điểm (tham chiếu <code>2026-12-26</code>).</span>
-            </div>
-            <div id="lookupMsg"></div>
-            <div id="lookupResult"></div>
+            <input type="search" id="querySearch" placeholder="Tìm nhanh (vd: phúc khảo, trễ hạn, Q-03)..." oninput="renderQueryList()" style="width:100%;margin-bottom:8px;">
+            <div class="q-list" id="queryList"></div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-hd">
-            <div class="card-title">Bước 2 — Danh sách đơn phúc khảo &amp; Thao tác xử lý</div>
-            <div class="seg" id="appealFilterSeg">
-              <button class="active" onclick="setAppealFilter('all', this)">Tất cả</button>
-              <button onclick="setAppealFilter('open', this)">Đang xử lý</button>
-              <button onclick="setAppealFilter('completed', this)">Đã hoàn tất</button>
-            </div>
-          </div>
-          <div class="card-bd">
-            <div id="appealMsg"></div>
-            <div class="tbl-wrap"><table id="appealsTbl"></table></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-hd">
-            <div class="card-title">Bước 3 — Nhật ký kiểm toán tự động (<code>qc_audit_log</code>)</div>
-            <span class="muted">Ghi tự động bởi Trigger khi đổi trạng thái hoặc điểm sau phúc khảo</span>
-          </div>
-          <div class="card-bd">
-            <div class="tbl-wrap"><table id="auditTbl"></table></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: 14 QUERIES -->
-      <section class="panel" id="tab2">
-        <div class="page-head">
-          <div>
-            <h1>Thư viện 14 Truy vấn Nghiệp vụ &amp; Khảo sát</h1>
-            <p>8 nghiệp vụ vận hành (<code>OP-01..08</code>) + 5 câu hỏi khảo sát (<code>Q-01..05</code>) + 1 câu mở rộng Mảng 5 (<code>Q-06</code>).</p>
-          </div>
-        </div>
-
-        <div class="q-layout">
-          <div class="q-sidebar">
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title">Danh mục truy vấn</div>
-                <div class="seg">
-                  <button class="active" onclick="setQueryCat('ALL', this)">Tất cả</button>
-                  <button onclick="setQueryCat('OP', this)">OP</button>
-                  <button onclick="setQueryCat('Q', this)">Q</button>
-                </div>
-              </div>
-              <div class="card-bd">
-                <input type="search" id="querySearch" placeholder="Lọc theo mã hoặc nội dung..." oninput="renderQueryList()" style="width:100%;margin-bottom:8px;">
-                <div class="q-list" id="queryList"></div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="card">
-              <div class="card-hd">
-                <div>
-                  <div class="card-title" id="qTitle">Chọn một truy vấn ở danh mục bên trái</div>
-                  <div class="muted" id="qMeta"></div>
-                </div>
-                <div class="row">
-                  <span class="tag neutral" id="qCacheTag" style="display:none;"></span>
-                  <button class="btn sm" onclick="copyQuerySql()">Sao chép SQL</button>
-                  <button class="btn sm" onclick="exportQueryCsv()">Xuất CSV</button>
-                </div>
-              </div>
-              <div class="card-bd">
-                <pre class="code-box" id="qSql">-- SQL sẽ hiển thị tại đây</pre>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-hd">
-                <div class="card-title">Kết quả thực thi</div>
-                <input type="search" id="qRowFilter" placeholder="Lọc nhanh dòng kết quả..." oninput="filterQueryRows()" style="width:230px;">
-              </div>
-              <div class="card-bd">
-                <div id="qErr"></div>
-                <div class="tbl-wrap"><table id="qTbl"></table></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: MIGRATION & AUTO-TEST -->
-      <section class="panel" id="tab3">
-        <div class="page-head">
-          <div>
-            <h1>Mở rộng Mảng 5 &amp; Bộ kiểm thử hồi quy</h1>
-            <p>Chứng minh tính mở rộng an toàn (không phá vỡ truy vấn cũ) và xác thực toàn vẹn dữ liệu trên sandbox tách biệt.</p>
-          </div>
-        </div>
-
-        <div class="grid-2">
+        <div>
           <div class="card">
             <div class="card-hd">
-              <div class="card-title">Migration Mảng 5: Tiếp công dân &amp; Khiếu nại</div>
-              <button class="btn primary sm" id="migBtn" onclick="applyMigration()">Áp dụng Migration Mảng 5</button>
+              <div>
+                <div class="card-title" id="qTitle">Chọn một mục bên trái để xem kết quả</div>
+                <div class="muted" id="qMeta"></div>
+              </div>
+              <div class="row">
+                <span class="tag neutral hidden" id="qCacheTag"></span>
+                <input type="search" id="qRowFilter" placeholder="Lọc trong bảng..." oninput="filterQueryRows()" style="width:180px;">
+                <button class="btn sm" onclick="exportQueryCsv()">Tải CSV</button>
+              </div>
             </div>
             <div class="card-bd">
-              <div class="chips" style="margin-bottom:10px;">
-                <span class="chip diff-add">+ TABLE qc_complaint</span>
-                <span class="chip diff-add">+ COLUMN qc_unit_coordination.is_confidential (NULL)</span>
-                <span class="chip">0 thay đổi phá vỡ</span>
-              </div>
-              <div id="migMsg"></div>
-              <pre class="code-box" id="migSql">Đang tải nội dung migration...</pre>
+              <div id="qErr"></div>
+              <div class="tbl-wrap"><table id="qTbl"></table></div>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-hd">
-              <div class="card-title">Kiểm thử tự động (32 Test Cases)</div>
-              <button class="btn ok sm" id="runTestsBtn" onclick="runTests()">Chạy Auto-Test (32 ca)</button>
+          <details class="box">
+            <summary>
+              <span>Xem câu lệnh SQL chi tiết</span>
+              <button class="btn sm" onclick="event.preventDefault(); copyQuerySql();">Sao chép SQL</button>
+            </summary>
+            <div class="details-body">
+              <pre class="code-box" id="qSql">-- Chọn một truy vấn để xem SQL</pre>
             </div>
-            <div class="card-bd">
-              <p class="muted" style="margin-top:0;">Chạy trong DB/schema sandbox tách biệt: 4 Negative Tests + 13 Pre-Migration + Migration Mảng 5 + 14 Post-Migration.</p>
-              <div id="testSummary"></div>
-              <div class="row" style="justify-content:space-between;margin:10px 0 6px;">
-                <div class="seg" id="testFilterSeg">
-                  <button class="active" onclick="setTestFilter('ALL', this)">Tất cả</button>
-                  <button onclick="setTestFilter('Negative', this)">Negative</button>
-                  <button onclick="setTestFilter('Pre-Migration', this)">Pre-Mig</button>
-                  <button onclick="setTestFilter('Post-Migration', this)">Post-Mig</button>
-                </div>
-              </div>
-              <div class="tbl-wrap"><table id="testTbl"></table></div>
-            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MIGRATION & TESTS -->
+    <section class="panel" id="tab3">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hd">
+            <div class="card-title">Mở rộng Mảng 5: Tiếp công dân &amp; Khiếu nại</div>
+            <button class="btn primary sm" id="migBtn" onclick="applyMigration()">Áp dụng mở rộng</button>
+          </div>
+          <div class="card-bd">
+            <p class="muted" style="margin-top:0;">Thêm an toàn bảng <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> mà không ảnh hưởng 13 truy vấn cũ.</p>
+            <div id="migMsg"></div>
+            <details class="box" style="margin:10px 0 0;">
+              <summary><span>Xem nội dung SQL Migration</span></summary>
+              <div class="details-body"><pre class="code-box" id="migSql">Đang tải...</pre></div>
+            </details>
           </div>
         </div>
-      </section>
-    </main>
-  </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <div class="card-title">Kiểm tra hệ thống tự động (32 mục)</div>
+            <button class="btn ok sm" id="runTestsBtn" onclick="runTests()">Chạy kiểm tra ngay</button>
+          </div>
+          <div class="card-bd">
+            <p class="muted" style="margin-top:0;">Kiểm thử trên sandbox tách biệt: 4 ca chặn dữ liệu sai + 13 truy vấn trước mở rộng + Migration Mảng 5 + 14 truy vấn sau mở rộng.</p>
+            <div id="testSummary"></div>
+            <div class="tbl-wrap" style="margin-top:10px;"><table id="testTbl"></table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
 </div>
 
-<!-- COMMAND PALETTE (Ctrl+K) -->
-<div class="backdrop" id="cmdBackdrop" onclick="if(event.target===this) closeCmdPalette()">
-  <div class="modal-box" role="dialog" aria-modal="true" aria-label="Bảng lệnh nhanh">
-    <div class="cmd-input-wrap">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input type="text" id="cmdInput" placeholder="Gõ để chuyển tab, chạy truy vấn OP-01..Q-06, tra cứu SV..." oninput="renderCmdList()" onkeydown="onCmdKey(event)">
-      <span class="kbd">ESC</span>
-    </div>
-    <div class="cmd-list" id="cmdList"></div>
-  </div>
-</div>
-
-<!-- CONFIRMATION MODAL (Reset DB) -->
+<!-- RESET MODAL -->
 <div class="backdrop" id="resetBackdrop" onclick="if(event.target===this) closeResetModal()">
-  <div class="modal-box" style="max-width:440px;" role="dialog" aria-modal="true" aria-label="Xác nhận khôi phục CSDL">
-    <div class="card-hd">
-      <div class="card-title">Khôi phục CSDL demo về trạng thái ban đầu?</div>
-    </div>
+  <div class="modal-box" role="dialog" aria-modal="true">
+    <div class="card-hd"><div class="card-title">Khôi phục dữ liệu mẫu ban đầu?</div></div>
     <div class="card-bd">
-      <p style="margin:0 0 14px;color:var(--ink-2);">Thao tác này sẽ dựng lại toàn bộ 20 bảng lõi, nạp lại 9 hồ sơ mẫu sạch trước Migration Mảng 5 và xóa các thay đổi thử nghiệm tạm thời.</p>
+      <p style="margin:0 0 14px;color:var(--ink-2);">Hệ thống sẽ đưa CSDL demo về 20 bảng gốc và 9 hồ sơ mẫu sạch như lúc khởi tạo.</p>
       <div class="row" style="justify-content:flex-end;">
         <button class="btn" onclick="closeResetModal()">Hủy</button>
-        <button class="btn primary" onclick="confirmResetDb()">Xác nhận Reset DB</button>
+        <button class="btn primary" onclick="confirmResetDb()">Xác nhận Reset</button>
       </div>
     </div>
   </div>
@@ -1293,18 +906,11 @@
 <div class="toast-stack" id="toastStack"></div>
 
 <script>
-const TAB_TITLES = [
-  "Tổng quan & Lược đồ ERD 3NF",
-  "Phúc khảo điểm & Phê duyệt",
-  "Thư viện 14 Truy vấn SQL",
-  "Mở rộng Mảng 5 & Auto-Test"
-];
-
 const STATUS_LABELS = {
   received: "Đã tiếp nhận",
   processing: "Đang xử lý",
   need_info: "Chờ bổ sung",
-  forwarded: "Đã chuyển đơn vị",
+  forwarded: "Đã chuyển Khoa",
   completed: "Đã hoàn tất"
 };
 
@@ -1319,19 +925,17 @@ const TYPE_LABELS = {
 
 const state = {
   tab: 0,
+  authRequired: false,
+  authenticated: false,
+  username: "",
   erdRaw: "",
   erdParsed: { tables: [], rels: [] },
   selectedErdTable: null,
-  erdMode: "visual",
   appeals: [],
   appealFilter: "all",
   queries: [],
-  queryCat: "ALL",
   activeQueryCode: null,
-  activeQueryData: null,
-  testCases: [],
-  testFilter: "ALL",
-  cmdSelection: 0
+  activeQueryData: null
 };
 
 function esc(v) {
@@ -1345,16 +949,16 @@ function toast(message, kind = "info") {
   el.className = "toast " + kind;
   el.textContent = message;
   stack.appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = "0";
-    el.style.transition = "opacity .2s";
-    setTimeout(() => el.remove(), 220);
-  }, 3400);
+  setTimeout(() => { el.remove(); }, 3200);
 }
 
 async function API_RAW(url, opts = {}) {
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && url !== "/api/auth/login") {
+    state.authenticated = false;
+    showAuthScreen();
+  }
   if (!res.ok) {
     const err = new Error(data.error || data.detail || ("HTTP " + res.status));
     err.payload = data;
@@ -1366,6 +970,63 @@ async function API_RAW(url, opts = {}) {
 async function API(url, opts = {}) {
   const { data } = await API_RAW(url, opts);
   return data;
+}
+
+function showAuthScreen() {
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("loginView").classList.remove("hidden");
+  setTimeout(() => document.getElementById("loginPass").focus(), 30);
+}
+
+function showAppScreen() {
+  document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("appView").classList.remove("hidden");
+  const uChip = document.getElementById("userChip");
+  const lOut = document.getElementById("logoutBtn");
+  if (state.authRequired) {
+    uChip.textContent = "Tài khoản: " + (state.username || "admin");
+    uChip.classList.remove("hidden");
+    lOut.classList.remove("hidden");
+  } else {
+    uChip.classList.add("hidden");
+    lOut.classList.add("hidden");
+  }
+}
+
+async function submitLogin(ev) {
+  ev.preventDefault();
+  const btn = document.getElementById("loginBtn");
+  const errBox = document.getElementById("loginErr");
+  const username = document.getElementById("loginUser").value.trim();
+  const password = document.getElementById("loginPass").value;
+  errBox.innerHTML = "";
+  btn.disabled = true;
+  try {
+    const d = await API("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    state.authenticated = true;
+    state.username = d.username || username;
+    document.getElementById("loginPass").value = "";
+    showAppScreen();
+    await loadOverview();
+    loadAppeals().catch(() => {});
+    loadQueriesList().catch(() => {});
+    toast("Đăng nhập thành công.", "ok");
+  } catch (e) {
+    errBox.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function doLogout() {
+  try { await API("/api/auth/logout", { method: "POST" }); } catch (_) {}
+  state.authenticated = false;
+  showAuthScreen();
+  toast("Đã đăng xuất.", "info");
 }
 
 function highlightSql(sqlText) {
@@ -1394,7 +1055,7 @@ function isNumericCol(col, rows) {
 
 function renderTable(el, rows, extraFormatter) {
   if (!rows || !rows.length) {
-    el.innerHTML = '<tbody><tr><td class="muted">Không có dữ liệu phù hợp.</td></tr></tbody>';
+    el.innerHTML = '<tbody><tr><td class="muted">Không có dữ liệu.</td></tr></tbody>';
     return;
   }
   const cols = Object.keys(rows[0]);
@@ -1404,8 +1065,7 @@ function renderTable(el, rows, extraFormatter) {
     html += "<tr>" + cols.map((c, i) => {
       const val = r[c];
       if ((c === "status" || c === "trạng_thái") && val) {
-        const cls = String(val).toLowerCase();
-        return `<td><span class="tag ${esc(cls)}">${esc(val)}</span></td>`;
+        return `<td><span class="tag ${esc(String(val).toLowerCase())}">${esc(val)}</span></td>`;
       }
       return `<td class="${numFlags[i] ? "num" : ""}">${esc(val)}</td>`;
     }).join("");
@@ -1416,75 +1076,51 @@ function renderTable(el, rows, extraFormatter) {
   el.innerHTML = html;
 }
 
-/* Sidebar & Navigation */
-function toggleSidebar() {
-  document.getElementById("sidebar").classList.toggle("collapsed");
-}
-function toggleMobileSidebar() {
-  document.getElementById("sidebar").classList.toggle("mobile-open");
-}
-
 function switchTab(idx, btn) {
   state.tab = idx;
-  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
-  const targetBtn = btn || document.querySelector(`.nav-item[data-tab="${idx}"]`);
-  if (targetBtn) targetBtn.classList.add("active");
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  const tBtn = btn || document.querySelector(`.tab-btn[data-tab="${idx}"]`);
+  if (tBtn) tBtn.classList.add("active");
   document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
   document.getElementById("tab" + idx).classList.add("active");
-  document.getElementById("crumbCurrent").textContent = TAB_TITLES[idx];
-  document.getElementById("sidebar").classList.remove("mobile-open");
-  refreshCurrentTab();
+  if (idx === 0) loadOverview();
+  if (idx === 1) { doLookup(); loadAppeals(); loadAudit(); }
+  if (idx === 2) loadQueriesList();
+  if (idx === 3) loadMigrationView();
 }
 
-function refreshCurrentTab() {
-  if (state.tab === 0) loadOverview();
-  if (state.tab === 1) { doLookup(); loadAppeals(); loadAudit(); }
-  if (state.tab === 2) loadQueriesList();
-  if (state.tab === 3) loadMigrationView();
-}
-
-/* Health & Overview */
 async function loadHealth() {
   const h = await API("/api/health");
-  document.getElementById("engineBadge").textContent = h.engine_label || h.engine;
+  const label = h.engine_label || h.engine;
+  document.getElementById("engineBadge").textContent = h.cache ? `${label} · ${String(h.cache).toUpperCase()}` : label;
+  document.getElementById("loginEngineTxt").textContent = label;
   const mb = document.getElementById("migBadge");
   const dot = document.getElementById("engineDot");
   if (h.migrated) {
-    mb.innerHTML = "<span>Mảng 5: Đã mở rộng</span><span>21 bảng</span>";
-    mb.className = "sb-pill ok sb-hide";
+    mb.textContent = "Đã mở rộng Mảng 5 (21 bảng)";
+    mb.className = "pill-stat ok";
     dot.className = "dot";
   } else {
-    mb.innerHTML = "<span>Mảng 5: Bản lõi</span><span>20 bảng</span>";
-    mb.className = "sb-pill warn sb-hide";
+    mb.textContent = "Chưa mở rộng Mảng 5 (20 bảng)";
+    mb.className = "pill-stat warn";
     dot.className = "dot warn";
-  }
-  const cd = document.getElementById("cacheDock");
-  if (h.cache) {
-    cd.style.display = "inline-flex";
-    document.getElementById("cacheEngineTxt").textContent = String(h.cache).toUpperCase();
-  } else {
-    cd.style.display = "none";
   }
 }
 
 function renderDistBars(containerId, rows, labelMap, useStatusColor) {
   const box = document.getElementById(containerId);
-  if (!rows || !rows.length) {
-    box.innerHTML = '<div class="muted">Không có dữ liệu.</div>';
-    return;
-  }
+  if (!rows || !rows.length) { box.innerHTML = '<div class="muted">Không có dữ liệu.</div>'; return; }
   const total = rows.reduce((acc, r) => acc + Number(r.count || 0), 0) || 1;
   box.innerHTML = rows.map(r => {
     const key = r.status || r.type || "";
     const cnt = Number(r.count || 0);
     const pct = Math.round((cnt / total) * 100);
     const cls = useStatusColor ? ("s-" + key) : "";
-    const vi = labelMap[key] || key;
     return `
-      <div class="dist-row">
+      <div>
         <div class="dist-meta">
-          <span class="dist-lbl">${esc(vi)} <code>${esc(key)}</code></span>
-          <span class="dist-val"><b>${cnt}</b> (${pct}%)</span>
+          <span><b>${esc(labelMap[key] || key)}</b> <code>${esc(key)}</code></span>
+          <span class="dist-val">${cnt} (${pct}%)</span>
         </div>
         <div class="bar-track"><div class="bar-fill ${esc(cls)}" style="width:${pct}%"></div></div>
       </div>`;
@@ -1494,24 +1130,19 @@ function renderDistBars(containerId, rows, labelMap, useStatusColor) {
 async function loadOverview() {
   await loadHealth();
   const { data: ov, cache } = await API_RAW("/api/overview");
-  document.getElementById("navTblCount").textContent = ov.table_count;
   const ovTag = document.getElementById("ovCacheTag");
-  if (cache) {
-    ovTag.style.display = "inline-flex";
-    ovTag.textContent = "Cache: " + cache;
-  } else {
-    ovTag.style.display = "none";
-  }
+  if (cache) { ovTag.classList.remove("hidden"); ovTag.textContent = "Cache: " + cache; }
+  else { ovTag.classList.add("hidden"); }
 
   const kpis = [
-    ["Bảng chuẩn 3NF", ov.table_count, ov.table_count >= 21 ? "Đã gồm Mảng 5 (qc_complaint)" : "Lõi 20 bảng + Sẵn sàng mở rộng", false],
-    ["Hồ sơ trung tâm", ov.request_count, "Bảng fact_request liên thông toàn trường", false],
-    ["Nhiệm vụ trễ hạn", ov.overdue_count, "Theo view vw_overdue_coordination", Number(ov.overdue_count) > 0],
-    ["Minh chứng N–N", ov.evidence_count, "Dùng chung nhiều tiêu chí FIBAA/MOET", false]
+    ["Bảng dữ liệu 3NF", ov.table_count, ov.table_count >= 21 ? "Đã gồm Mảng 5" : "20 bảng lõi", false],
+    ["Tổng hồ sơ", ov.request_count, "Liên thông qua fact_request", false],
+    ["Đơn vị đang trễ hạn", ov.overdue_count, "Theo vw_overdue_coordination", Number(ov.overdue_count) > 0],
+    ["Minh chứng dùng chung", ov.evidence_count, "Gắn nhiều tiêu chí N–N", false]
   ];
   document.getElementById("kpiGrid").innerHTML = kpis.map(k => `
     <div class="kpi-cell">
-      <div class="kpi-top">${esc(k[0])}</div>
+      <div class="kpi-lbl">${esc(k[0])}</div>
       <div class="kpi-num ${k[3] ? "alert-txt" : ""}">${esc(k[1])}</div>
       <div class="kpi-sub">${esc(k[2])}</div>
     </div>`).join("");
@@ -1523,49 +1154,36 @@ async function loadOverview() {
   state.erdRaw = erd.mermaid;
   state.erdParsed = parseMermaidErd(erd.mermaid);
   document.getElementById("erdBox").textContent = erd.mermaid;
-  document.getElementById("erdStatsTag").textContent = `${state.erdParsed.tables.length} bảng · ${state.erdParsed.rels.length} quan hệ FK`;
+  document.getElementById("erdStatsTag").textContent = `${state.erdParsed.tables.length} bảng · ${state.erdParsed.rels.length} liên kết`;
   renderErdVisual();
 }
 
-/* Client-side Mermaid ERD Parser & Interactive Layer View */
 function parseMermaidErd(mmd) {
   const tables = [];
   const rels = [];
   let cur = null;
-  for (const rawLine of String(mmd || "").split(/\r?\n/)) {
-    const line = rawLine.trim();
+  for (const raw of String(mmd || "").split(/\r?\n/)) {
+    const line = raw.trim();
     if (!line || line === "erDiagram") continue;
-    const openMatch = line.match(/^([A-Za-z0-9_]+)\s*\{$/);
-    if (openMatch) {
-      cur = { name: openMatch[1], cols: [] };
-      tables.push(cur);
-      continue;
-    }
-    if (line === "}") {
-      cur = null;
-      continue;
-    }
+    const om = line.match(/^([A-Za-z0-9_]+)\s*\{$/);
+    if (om) { cur = { name: om[1], cols: [] }; tables.push(cur); continue; }
+    if (line === "}") { cur = null; continue; }
     if (cur) {
-      const colMatch = line.match(/^(\S+)\s+(\S+)(?:\s+"([^"]*)")?$/);
-      if (colMatch) {
-        cur.cols.push({ type: colMatch[1], name: colMatch[2], key: colMatch[3] || "" });
-      }
+      const cm = line.match(/^(\S+)\s+(\S+)(?:\s+"([^"]*)")?$/);
+      if (cm) cur.cols.push({ type: cm[1], name: cm[2], key: cm[3] || "" });
       continue;
     }
-    const relMatch = line.match(/^([A-Za-z0-9_]+)\s+\|\|--o\{\s+([A-Za-z0-9_]+)\s*:\s*"([^"]+)"/);
-    if (relMatch) {
-      rels.push({ parent: relMatch[1], child: relMatch[2], col: relMatch[3] });
-    }
+    const rm = line.match(/^([A-Za-z0-9_]+)\s+\|\|--o\{\s+([A-Za-z0-9_]+)\s*:\s*"([^"]+)"/);
+    if (rm) rels.push({ parent: rm[1], child: rm[2], col: rm[3] });
   }
   return { tables, rels };
 }
 
 function setErdMode(mode) {
-  state.erdMode = mode;
   document.getElementById("erdModeVisualBtn").classList.toggle("active", mode === "visual");
   document.getElementById("erdModeRawBtn").classList.toggle("active", mode === "raw");
-  document.getElementById("erdVisualPane").style.display = mode === "visual" ? "block" : "none";
-  document.getElementById("erdRawPane").style.display = mode === "raw" ? "block" : "none";
+  document.getElementById("erdVisualPane").classList.toggle("hidden", mode !== "visual");
+  document.getElementById("erdRawPane").classList.toggle("hidden", mode !== "raw");
 }
 
 function selectErdTable(name) {
@@ -1578,80 +1196,53 @@ function renderErdVisual() {
   const q = (document.getElementById("erdFilter").value || "").trim().toLowerCase();
   const focusBar = document.getElementById("erdFocusBar");
   const layersBox = document.getElementById("erdLayers");
-
   const sel = state.selectedErdTable;
-  const relatedSet = new Set();
-  const parentRels = [];
-  const childRels = [];
+  const relSet = new Set();
+  const refs = [];
   if (sel) {
-    relatedSet.add(sel);
+    relSet.add(sel);
     for (const r of rels) {
-      if (r.child === sel) { relatedSet.add(r.parent); parentRels.push(`${r.col} -> ${r.parent}`); }
-      if (r.parent === sel) { relatedSet.add(r.child); childRels.push(`${r.child}.${r.col}`); }
+      if (r.child === sel) { relSet.add(r.parent); refs.push(`${r.col} -> ${r.parent}`); }
+      if (r.parent === sel) { relSet.add(r.child); refs.push(`${r.child}.${r.col}`); }
     }
-    focusBar.style.display = "flex";
     focusBar.className = "erd-focus-bar";
-    focusBar.innerHTML = `
-      <div>
-        <b>Đang chọn <code>${esc(sel)}</code></b>
-        ${parentRels.length ? ` · Tham chiếu tới: <code>${esc(parentRels.join(", "))}</code>` : ""}
-        ${childRels.length ? ` · Được trỏ bởi: <code>${esc(childRels.join(", "))}</code>` : ""}
-      </div>
-      <button class="btn sm" onclick="selectErdTable('${esc(sel)}')">Bỏ chọn</button>`;
+    focusBar.innerHTML = `<div><b>Đang chọn <code>${esc(sel)}</code></b>${refs.length ? ` · Liên kết: <code>${esc(refs.join(", "))}</code>` : ""}</div><button class="btn sm" onclick="selectErdTable('${esc(sel)}')">Bỏ chọn</button>`;
   } else {
-    focusBar.style.display = "none";
+    focusBar.className = "hidden";
   }
 
   const groups = [
-    { title: "Tầng 1 — Lõi kết nối trung tâm (core_* & fact_request)", test: n => n.startsWith("core_") || n === "fact_request" },
-    { title: "Tầng 2 — Dữ liệu tham chiếu QLĐT (ug_*)", test: n => n.startsWith("ug_") },
-    { title: "Tầng 3 — Nghiệp vụ Phòng QLCL & Tuân thủ (qc_*)", test: n => n.startsWith("qc_") && n !== "qc_complaint" },
-    { title: "Tầng 4 — Mở rộng an toàn Mảng 5", test: n => n === "qc_complaint" }
+    { title: "Tầng 1 — Bảng trung tâm (core_* & fact_request)", test: n => n.startsWith("core_") || n === "fact_request" },
+    { title: "Tầng 2 — Tham chiếu QLĐT (ug_*)", test: n => n.startsWith("ug_") },
+    { title: "Tầng 3 — Nghiệp vụ QC (qc_*)", test: n => n.startsWith("qc_") && n !== "qc_complaint" },
+    { title: "Tầng 4 — Mở rộng Mảng 5", test: n => n === "qc_complaint" }
   ];
-
-  const html = groups.map(g => {
-    const matched = tables.filter(t => {
-      if (!g.test(t.name)) return false;
-      if (!q) return true;
-      return t.name.toLowerCase().includes(q) || t.cols.some(c => c.name.toLowerCase().includes(q));
-    });
+  layersBox.innerHTML = groups.map(g => {
+    const matched = tables.filter(t => g.test(t.name) && (!q || t.name.toLowerCase().includes(q) || t.cols.some(c => c.name.toLowerCase().includes(q))));
     if (!matched.length) return "";
-    const cards = matched.map(t => {
-      const cls = sel ? (t.name === sel ? "selected" : (relatedSet.has(t.name) ? "related" : "dimmed")) : "";
-      const colsHtml = t.cols.map(c => {
-        const pk = c.key.includes("PK") ? '<span class="ktag pk">PK</span>' : "";
-        const fk = c.key.includes("FK") ? '<span class="ktag fk">FK</span>' : "";
-        return `<div class="erd-col"><span class="erd-col-name">${esc(c.name)}</span><span class="erd-col-meta">${pk}${fk}<span class="erd-type">${esc(c.type)}</span></span></div>`;
-      }).join("");
-      return `
-        <div class="erd-tbl ${cls}" onclick="selectErdTable('${esc(t.name)}')">
-          <div class="erd-tbl-hd"><span>${esc(t.name)}</span><span class="muted">${t.cols.length} cột</span></div>
-          <div class="erd-cols">${colsHtml}</div>
-        </div>`;
-    }).join("");
-    return `<div><div class="erd-layer-hd"><span>${esc(g.title)}</span><span>${matched.length} bảng</span></div><div class="erd-grid">${cards}</div></div>`;
-  }).join("");
-
-  layersBox.innerHTML = html || '<div class="muted">Không tìm thấy bảng nào khớp bộ lọc.</div>';
+    return `<div><div class="erd-layer-hd"><span>${esc(g.title)}</span><span>${matched.length} bảng</span></div><div class="erd-grid">${matched.map(t => {
+      const cls = sel ? (t.name === sel ? "selected" : (relSet.has(t.name) ? "related" : "dimmed")) : "";
+      const colsHtml = t.cols.map(c => `<div class="erd-col"><span>${esc(c.name)}</span><span>${c.key.includes("PK") ? '<span class="ktag pk">PK</span>' : ""}${c.key.includes("FK") ? '<span class="ktag fk">FK</span>' : ""}</span></div>`).join("");
+      return `<div class="erd-tbl ${cls}" onclick="selectErdTable('${esc(t.name)}')"><div class="erd-tbl-hd"><span>${esc(t.name)}</span><span class="muted">${t.cols.length} cột</span></div><div class="erd-cols">${colsHtml}</div></div>`;
+    }).join("")}</div></div>`;
+  }).join("") || '<div class="muted">Không tìm thấy bảng phù hợp.</div>';
 }
 
 function copyErd() {
   navigator.clipboard.writeText(state.erdRaw || document.getElementById("erdBox").textContent);
-  toast("Đã sao chép mã Mermaid ERD vào clipboard.", "ok");
+  toast("Đã sao chép mã Mermaid ERD.", "ok");
 }
 
 function downloadErd() {
-  const text = state.erdRaw || document.getElementById("erdBox").textContent;
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const blob = new Blob([state.erdRaw || document.getElementById("erdBox").textContent], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "ftu_qc_3nf_erd.mmd";
   a.click();
   URL.revokeObjectURL(a.href);
-  toast("Đã tải xuống ftu_qc_3nf_erd.mmd.", "ok");
 }
 
-/* Tab 1: Appeals & Workflow */
+/* Tab 1: Appeals */
 function quickLookup(code) {
   document.getElementById("lookupCode").value = code;
   doLookup();
@@ -1665,28 +1256,16 @@ async function doLookup() {
   if (!code) return;
   try {
     const d = await API("/api/lookup?code=" + encodeURIComponent(code));
-    const chips = d.identifiers.map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join("");
-    let html = `
-      <div class="id-strip">
-        <div>
-          <b>${esc(d.person.full_name)}</b> · <span class="muted">${esc(d.person.email)}</span> · <span class="tag neutral">${esc(d.person.person_role)}</span>
-        </div>
-        <div class="chips">${chips}</div>
-      </div>`;
+    const chips = d.identifiers.map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
+    let html = `<div class="id-strip"><div><b>${esc(d.person.full_name)}</b> · <span class="muted">${esc(d.person.email)}</span></div><div class="row">${chips}</div></div>`;
     if (d.scores.length) {
-      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">score_id</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn 5 ngày làm việc</th><th>Thao tác (2026-12-26)</th></tr></thead><tbody>`;
+      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Điều kiện 5 ngày LV</th><th>Thao tác</th></tr></thead><tbody>`;
       for (const s of d.scores) {
-        const badge = s.already_appealed
-          ? '<span class="tag forwarded">Đã có đơn</span>'
-          : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-        const btn = s.already_appealed
-          ? '<span class="muted">Đã tiếp nhận</span>'
-          : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitAppeal(${Number(s.score_id)})">${s.eligible ? "Nộp phúc khảo" : "Thử nộp quá hạn"}</button>`;
+        const badge = s.already_appealed ? '<span class="tag forwarded">Đã nộp đơn</span>' : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
+        const btn = s.already_appealed ? '<span class="muted">Đã tiếp nhận</span>' : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitAppeal(${Number(s.score_id)})">${s.eligible ? "Nộp phúc khảo" : "Thử nộp quá hạn"}</button>`;
         html += `<tr><td class="num">${Number(s.score_id)}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
       }
       html += "</tbody></table></div>";
-    } else {
-      html += '<div class="muted">Cá nhân này không có bảng điểm phúc khảo trong học kỳ hiện tại (giảng viên / cán bộ).</div>';
     }
     box.innerHTML = html;
   } catch (e) {
@@ -1701,18 +1280,14 @@ async function submitAppeal(scoreId) {
     const res = await API("/api/appeals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        score_id: scoreId,
-        reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần",
-        submitted_date: "2026-12-26"
-      })
+      body: JSON.stringify({ score_id: scoreId, reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần", submitted_date: "2026-12-26" })
     });
-    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo: <code>request_id=${res.request_id}</code> · <code>appeal_id=${res.appeal_id}</code></div>`;
-    toast(`Đã tạo đơn phúc khảo #${res.request_id}`, "ok");
+    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo #${res.request_id} (appeal_id=${res.appeal_id}).</div>`;
+    toast(`Đã nộp đơn #${res.request_id}`, "ok");
     await doLookup();
     await loadAppeals();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>CSDL chặn đúng quy tắc 5 ngày làm việc:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
+    msg.innerHTML = `<div class="callout err"><b>Bị CSDL chặn đúng quy tắc:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
   }
 }
 
@@ -1729,13 +1304,13 @@ function renderAppealsTable() {
   if (state.appealFilter === "completed") rows = rows.filter(r => r.status === "completed");
   renderTable(document.getElementById("appealsTbl"), rows, r => {
     const rid = Number(r.request_id);
-    if (r.status === "completed") return '<span class="muted">Đã khóa điểm</span>';
+    if (r.status === "completed") return '<span class="muted">Đã hoàn tất</span>';
     return `
       <div class="row" style="flex-wrap:nowrap;">
         <button class="btn sm" onclick="forwardReq(${rid})">Chuyển Khoa</button>
         <button class="btn sm danger" onclick="tryComplete(${rid})">Đóng chưa duyệt</button>
-        <input type="number" step="0.25" min="0" max="10" value="8.0" id="sc_${rid}" style="width:68px;padding:3px 6px;" aria-label="Điểm sau phúc khảo">
-        <button class="btn sm ok" onclick="approveReq(${rid})">Duyệt &amp; Đổi điểm</button>
+        <input type="number" step="0.25" min="0" max="10" value="8.0" id="sc_${rid}" style="width:66px;padding:3px 6px;">
+        <button class="btn sm ok" onclick="approveReq(${rid})">Phê duyệt</button>
       </div>`;
   });
 }
@@ -1743,8 +1318,6 @@ function renderAppealsTable() {
 async function loadAppeals() {
   const d = await API("/api/appeals");
   state.appeals = d.rows || [];
-  const openCount = state.appeals.filter(r => r.status !== "completed").length;
-  document.getElementById("navAppealCount").textContent = openCount;
   renderAppealsTable();
 }
 
@@ -1769,7 +1342,7 @@ async function tryComplete(rid) {
     await loadAppeals();
     await loadAudit();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Trigger chặn đóng đơn chưa có phê duyệt:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
+    msg.innerHTML = `<div class="callout err"><b>Trigger chặn đóng đơn chưa duyệt:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
   }
 }
 
@@ -1783,7 +1356,7 @@ async function approveReq(rid) {
       body: JSON.stringify({ regraded_score: val, comment: "Khoa đã chấm lại & Phòng QLCL&TT phê duyệt" })
     });
     msg.innerHTML = `<div class="callout ok">${esc(d.message)}</div>`;
-    toast(`Đã phê duyệt đơn #${rid} (${val})`, "ok");
+    toast(`Đã phê duyệt đơn #${rid}`, "ok");
     await loadAppeals();
     await loadAudit();
   } catch (e) {
@@ -1793,32 +1366,23 @@ async function approveReq(rid) {
 
 async function loadAudit() {
   const d = await API("/api/audit");
-  renderTable(document.getElementById("auditTbl"), d.rows);
+  const rows = d.rows || [];
+  document.getElementById("auditCntTag").textContent = rows.length + " bản ghi";
+  renderTable(document.getElementById("auditTbl"), rows);
 }
 
-/* Tab 2: 14 Queries Workbench */
-function setQueryCat(cat, btn) {
-  state.queryCat = cat;
-  btn.parentElement.querySelectorAll("button").forEach(b => b.classList.remove("active"));
-  btn.classList.add("active");
-  renderQueryList();
-}
-
+/* Tab 2: Queries */
 function renderQueryList() {
   const box = document.getElementById("queryList");
-  const filter = (document.getElementById("querySearch").value || "").trim().toLowerCase();
-  const filtered = state.queries.filter(q => {
-    if (state.queryCat === "OP" && !q.code.startsWith("OP-")) return false;
-    if (state.queryCat === "Q" && !q.code.startsWith("Q-")) return false;
-    if (!filter) return true;
-    return q.code.toLowerCase().includes(filter) || q.title.toLowerCase().includes(filter);
-  });
-  box.innerHTML = filtered.map(q => `
-    <button class="q-item ${q.code === state.activeQueryCode ? "active" : ""}" ${q.locked ? "disabled" : ""} onclick="runQuery('${esc(q.code)}', this)">
-      <span class="q-code">${esc(q.code)}</span>
-      <span style="flex:1;line-height:1.35;">${esc(q.title)}${q.locked ? ' <span class="tag need_info" style="margin-left:4px;">Cần Mảng 5</span>' : ""}</span>
-    </button>
-  `).join("") || '<div class="muted">Không có truy vấn phù hợp.</div>';
+  const f = (document.getElementById("querySearch").value || "").trim().toLowerCase();
+  const match = q => !f || q.code.toLowerCase().includes(f) || q.title.toLowerCase().includes(f);
+  const ops = state.queries.filter(q => q.code.startsWith("OP-") && match(q));
+  const qs = state.queries.filter(q => q.code.startsWith("Q-") && match(q));
+  const mkBtn = q => `<button class="q-item ${q.code === state.activeQueryCode ? "active" : ""}" ${q.locked ? "disabled" : ""} onclick="runQuery('${esc(q.code)}')"><span class="q-code">${esc(q.code)}</span><span>${esc(q.title)}${q.locked ? ' <span class="tag need_info">Cần Mảng 5</span>' : ""}</span></button>`;
+  let html = "";
+  if (ops.length) html += `<div class="q-group-lbl">Nghiệp vụ vận hành (${ops.length})</div>` + ops.map(mkBtn).join("");
+  if (qs.length) html += `<div class="q-group-lbl">Câu hỏi thường gặp (${qs.length})</div>` + qs.map(mkBtn).join("");
+  box.innerHTML = html || '<div class="muted">Không có mục phù hợp.</div>';
 }
 
 async function loadQueriesList() {
@@ -1826,8 +1390,8 @@ async function loadQueriesList() {
   state.queries = d.queries || [];
   renderQueryList();
   if (!state.activeQueryCode && state.queries.length) {
-    const firstUnlocked = state.queries.find(q => !q.locked);
-    if (firstUnlocked) runQuery(firstUnlocked.code);
+    const first = state.queries.find(q => !q.locked);
+    if (first) runQuery(first.code);
   }
 }
 
@@ -1840,14 +1404,10 @@ async function runQuery(code) {
     const { data: d, cache } = await API_RAW("/api/queries/" + encodeURIComponent(code));
     state.activeQueryData = d;
     document.getElementById("qTitle").textContent = `${d.code} — ${d.title}`;
-    document.getElementById("qMeta").textContent = `Số dòng trả về: ${d.row_count} · Thời gian thực thi: ${d.elapsed_ms} ms`;
+    document.getElementById("qMeta").textContent = `${d.row_count} dòng kết quả · ${d.elapsed_ms} ms`;
     const cTag = document.getElementById("qCacheTag");
-    if (cache) {
-      cTag.style.display = "inline-flex";
-      cTag.textContent = "Cache: " + cache;
-    } else {
-      cTag.style.display = "none";
-    }
+    if (cache) { cTag.classList.remove("hidden"); cTag.textContent = "Cache: " + cache; }
+    else { cTag.classList.add("hidden"); }
     document.getElementById("qSql").innerHTML = highlightSql(d.sql);
     renderTable(document.getElementById("qTbl"), d.rows);
   } catch (e) {
@@ -1860,12 +1420,7 @@ function filterQueryRows() {
   if (!state.activeQueryData) return;
   const term = (document.getElementById("qRowFilter").value || "").trim().toLowerCase();
   const rows = state.activeQueryData.rows || [];
-  if (!term) {
-    renderTable(document.getElementById("qTbl"), rows);
-    return;
-  }
-  const filtered = rows.filter(r => Object.values(r).some(v => v !== null && String(v).toLowerCase().includes(term)));
-  renderTable(document.getElementById("qTbl"), filtered);
+  renderTable(document.getElementById("qTbl"), term ? rows.filter(r => Object.values(r).some(v => v !== null && String(v).toLowerCase().includes(term))) : rows);
 }
 
 function copyQuerySql() {
@@ -1876,24 +1431,17 @@ function copyQuerySql() {
 
 function exportQueryCsv() {
   const d = state.activeQueryData;
-  if (!d || !d.rows || !d.rows.length) {
-    toast("Chưa có dữ liệu bảng để xuất CSV.", "err");
-    return;
-  }
+  if (!d || !d.rows || !d.rows.length) { toast("Chưa có dữ liệu để tải.", "err"); return; }
   const cols = Object.keys(d.rows[0]);
-  const csvCell = v => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return `"${s.replace(/"/g, '""')}"`;
-  };
-  const lines = [cols.map(csvCell).join(",")];
-  for (const r of d.rows) lines.push(cols.map(c => csvCell(r[c])).join(","));
+  const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [cols.map(cell).join(",")];
+  for (const r of d.rows) lines.push(cols.map(c => cell(r[c])).join(","));
   const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${d.code.toLowerCase()}_export.csv`;
+  a.download = `${d.code.toLowerCase()}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
-  toast(`Đã xuất ${d.code}_export.csv (${d.rows.length} dòng).`, "ok");
 }
 
 /* Tab 3: Migration & Tests */
@@ -1903,7 +1451,7 @@ async function loadMigrationView() {
   document.getElementById("migSql").innerHTML = highlightSql(d.sql);
   const btn = document.getElementById("migBtn");
   btn.disabled = !!d.migrated;
-  btn.textContent = d.migrated ? "Đã áp dụng Mảng 5" : "Áp dụng Migration Mảng 5";
+  btn.textContent = d.migrated ? "Đã mở rộng Mảng 5" : "Áp dụng mở rộng";
 }
 
 async function applyMigration() {
@@ -1911,7 +1459,7 @@ async function applyMigration() {
   try {
     const d = await API("/api/migrate", { method: "POST" });
     msg.innerHTML = `<div class="callout ok">${esc(d.message)}</div>`;
-    toast("Đã mở rộng thành công Mảng 5 (21 bảng).", "ok");
+    toast("Đã mở rộng Mảng 5 thành công.", "ok");
     await loadMigrationView();
     await loadOverview();
   } catch (e) {
@@ -1919,45 +1467,17 @@ async function applyMigration() {
   }
 }
 
-function setTestFilter(f, btn) {
-  state.testFilter = f;
-  document.querySelectorAll("#testFilterSeg button").forEach(b => b.classList.remove("active"));
-  if (btn) btn.classList.add("active");
-  renderTestTable();
-}
-
-function renderTestTable() {
-  let cases = state.testCases || [];
-  if (state.testFilter !== "ALL") {
-    cases = cases.filter(c => String(c.group).includes(state.testFilter));
-  }
-  renderTable(document.getElementById("testTbl"), cases.map(c => ({
-    nhóm: c.group,
-    tên_kiểm_thử: c.name,
-    trạng_thái: c.ok ? "PASS" : "FAIL",
-    chi_tiết: c.detail
-  })));
-}
-
 async function runTests() {
   const sum = document.getElementById("testSummary");
   const btn = document.getElementById("runTestsBtn");
   btn.disabled = true;
-  sum.innerHTML = '<div class="callout warn">Đang thực thi 32 ca kiểm thử trong DB/schema sandbox tách biệt...</div>';
+  sum.innerHTML = '<div class="callout warn">Đang chạy 32 kiểm thử trên sandbox tách biệt...</div>';
   try {
     const d = await API("/api/tests", { method: "POST" });
-    state.testCases = d.cases || [];
-    const passPct = d.total ? Math.round((d.passed / d.total) * 100) : 0;
-    sum.innerHTML = `
-      <div class="callout ${d.passed === d.total ? "ok" : "err"}">
-        <div class="row" style="justify-content:space-between;">
-          <b>Kết quả Sandbox: ${d.passed}/${d.total} PASS (${passPct}%)</b>
-          <span style="font-family:var(--mono);">${d.elapsed_ms} ms</span>
-        </div>
-        <div class="prog-bar"><div class="prog-ok" style="width:${passPct}%"></div><div class="prog-err" style="width:${100 - passPct}%"></div></div>
-      </div>`;
-    renderTestTable();
-    toast(`Hoàn tất Auto-Test: ${d.passed}/${d.total} PASS`, d.passed === d.total ? "ok" : "err");
+    const pct = d.total ? Math.round((d.passed / d.total) * 100) : 0;
+    sum.innerHTML = `<div class="callout ${d.passed === d.total ? "ok" : "err"}"><b>Kết quả: ${d.passed}/${d.total} PASS (${d.elapsed_ms} ms)</b><div class="prog-bar"><div class="prog-ok" style="width:${pct}%"></div><div class="prog-err" style="width:${100 - pct}%"></div></div></div>`;
+    renderTable(document.getElementById("testTbl"), d.cases.map(c => ({ nhóm: c.group, mục_kiểm_thử: c.name, trạng_thái: c.ok ? "PASS" : "FAIL", chi_tiết: c.detail })));
+    toast(`Kiểm tra hoàn tất: ${d.passed}/${d.total} PASS`, d.passed === d.total ? "ok" : "err");
   } catch (e) {
     sum.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
   } finally {
@@ -1966,12 +1486,8 @@ async function runTests() {
 }
 
 /* Reset Modal */
-function openResetModal() {
-  document.getElementById("resetBackdrop").classList.add("open");
-}
-function closeResetModal() {
-  document.getElementById("resetBackdrop").classList.remove("open");
-}
+function openResetModal() { document.getElementById("resetBackdrop").classList.add("open"); }
+function closeResetModal() { document.getElementById("resetBackdrop").classList.remove("open"); }
 async function confirmResetDb() {
   closeResetModal();
   await API("/api/reset", { method: "POST" });
@@ -1985,91 +1501,31 @@ async function confirmResetDb() {
   await loadAppeals();
   await loadAudit();
   await loadMigrationView();
-  toast("Đã khôi phục CSDL demo về trạng thái sạch ban đầu.", "ok");
+  toast("Đã khôi phục CSDL demo sạch ban đầu.", "ok");
 }
 
-/* Command Palette (Ctrl+K) */
-function getCommands() {
-  const cmds = [
-    { cat: "Màn hình", label: "Mở Tab 1 · Tổng quan & Lược đồ ERD 3NF", run: () => switchTab(0) },
-    { cat: "Màn hình", label: "Mở Tab 2 · Phúc khảo điểm & Luồng phê duyệt", run: () => switchTab(1) },
-    { cat: "Màn hình", label: "Mở Tab 3 · Thư viện 14 Truy vấn SQL", run: () => switchTab(2) },
-    { cat: "Màn hình", label: "Mở Tab 4 · Mở rộng Mảng 5 & Auto-Test 32 ca", run: () => switchTab(3) },
-    { cat: "Tra cứu", label: "Tra cứu SV 2311110001 (Nguyễn Minh Anh)", run: () => { switchTab(1); quickLookup("2311110001"); } },
-    { cat: "Tra cứu", label: "Tra cứu SV 2311110002 (Trần Đức Huy)", run: () => { switchTab(1); quickLookup("2311110002"); } },
-    { cat: "Kiểm thử", label: "Chạy bộ kiểm thử tự động 32 ca", run: () => { switchTab(3); runTests(); } },
-    { cat: "Hệ thống", label: "Khôi phục CSDL demo sạch (Reset DB)", run: () => openResetModal() }
-  ];
-  for (const q of state.queries || []) {
-    if (!q.locked) {
-      cmds.push({
-        cat: q.code,
-        label: `${q.code} — ${q.title}`,
-        run: () => { switchTab(2); setTimeout(() => runQuery(q.code), 30); }
-      });
+/* Boot: check /api/auth/me first */
+async function boot() {
+  try { await loadHealth(); } catch (_) {}
+  try {
+    const me = await API("/api/auth/me");
+    state.authRequired = !!me.auth_required;
+    state.authenticated = !!me.authenticated;
+    state.username = me.username || "";
+    if (state.authRequired && !state.authenticated) {
+      showAuthScreen();
+      return;
     }
-  }
-  return cmds;
-}
-
-let filteredCmds = [];
-function openCmdPalette() {
-  document.getElementById("cmdBackdrop").classList.add("open");
-  const inp = document.getElementById("cmdInput");
-  inp.value = "";
-  state.cmdSelection = 0;
-  renderCmdList();
-  setTimeout(() => inp.focus(), 20);
-}
-function closeCmdPalette() {
-  document.getElementById("cmdBackdrop").classList.remove("open");
-}
-function renderCmdList() {
-  const q = (document.getElementById("cmdInput").value || "").trim().toLowerCase();
-  filteredCmds = getCommands().filter(c => !q || c.label.toLowerCase().includes(q) || c.cat.toLowerCase().includes(q)).slice(0, 12);
-  if (state.cmdSelection >= filteredCmds.length) state.cmdSelection = 0;
-  document.getElementById("cmdList").innerHTML = filteredCmds.map((c, idx) => `
-    <button class="cmd-opt ${idx === state.cmdSelection ? "sel" : ""}" onclick="execCmd(${idx})">
-      <span>${esc(c.label)}</span>
-      <span class="cmd-cat">${esc(c.cat)}</span>
-    </button>`).join("") || '<div class="muted" style="padding:10px;">Không có lệnh phù hợp.</div>';
-}
-function execCmd(idx) {
-  const item = filteredCmds[idx];
-  closeCmdPalette();
-  if (item) item.run();
-}
-function onCmdKey(e) {
-  if (e.key === "ArrowDown") {
-    e.preventDefault();
-    if (filteredCmds.length) state.cmdSelection = (state.cmdSelection + 1) % filteredCmds.length;
-    renderCmdList();
-  } else if (e.key === "ArrowUp") {
-    e.preventDefault();
-    if (filteredCmds.length) state.cmdSelection = (state.cmdSelection - 1 + filteredCmds.length) % filteredCmds.length;
-    renderCmdList();
-  } else if (e.key === "Enter") {
-    e.preventDefault();
-    execCmd(state.cmdSelection);
+    showAppScreen();
+    await loadOverview();
+    loadAppeals().catch(() => {});
+    loadQueriesList().catch(() => {});
+  } catch (e) {
+    showAuthScreen();
   }
 }
 
-document.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    openCmdPalette();
-  } else if (e.key === "Escape") {
-    closeCmdPalette();
-    closeResetModal();
-  } else if (e.key === "[" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
-    toggleSidebar();
-  }
-});
-
-/* Initial Boot */
-loadOverview();
-loadAppeals().catch(() => {});
-loadQueriesList().catch(() => {});
+boot();
 </script>
 </body>
 </html>

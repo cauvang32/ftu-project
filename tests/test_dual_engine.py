@@ -359,7 +359,7 @@ def test_init_secrets_script_and_permissions(tmp_path):
     assert script.exists()
     out_env = tmp_path / "prod.env"
     res = subprocess.run(
-        [str(script), "--out", str(out_env), "--mode", "prod", "--domain", "qc.ftu.edu.vn", "--strict-writes"],
+        [str(script), "--out", str(out_env), "--mode", "prod", "--domain", "qc.ftu.edu.vn", "--admin-user", "qc_admin"],
         capture_output=True,
         text=True,
         check=False,
@@ -372,9 +372,13 @@ def test_init_secrets_script_and_permissions(tmp_path):
             k, v = line.split("=", 1)
             env_map[k] = v
     assert env_map["ENV_MODE"] == "production"
+    assert env_map["AUTH_REQUIRED"] == "true"
+    assert env_map["ADMIN_USERNAME"] == "qc_admin"
+    assert len(env_map["ADMIN_PASSWORD"]) >= 20
+    assert env_map["ADMIN_PASSWORD"] not in {"ftu_qc_admin_change_me", "ftu_qc_demo"}
+    assert "ADMIN_API_KEY" not in env_map
     assert env_map["ENABLE_DOCS"] == "false"
     assert env_map["ENABLE_HSTS"] == "true"
-    assert env_map["REQUIRE_API_KEY_FOR_WRITES"] == "true"
     assert "qc.ftu.edu.vn" in env_map["ALLOWED_HOSTS"]
     assert env_map["CORS_ORIGINS"] == "https://qc.ftu.edu.vn"
     assert len(env_map["POSTGRES_PASSWORD"]) >= 32
@@ -382,7 +386,6 @@ def test_init_secrets_script_and_permissions(tmp_path):
     assert len(env_map["REDIS_PASSWORD"]) >= 32
     assert env_map["REDIS_PASSWORD"] != "ftu_qc_redis_secret_change_me"
     assert env_map["REDIS_CACHE_TTL_SEC"] == "30"
-    assert len(env_map["ADMIN_API_KEY"]) >= 40
     assert len(env_map["APP_SECRET_KEY"]) >= 64
     # Must refuse overwrite without --force
     again = subprocess.run([str(script), "--out", str(out_env)], capture_output=True, text=True, check=False)
@@ -444,6 +447,14 @@ def test_server_rate_limiter_and_proxy_ip_extraction():
     assert cache.get_json("overview") is None
     cache.set_json("overview", {"table_count": 20})
     cache.invalidate()
+
+    # SessionManager create, verify, tamper detection, and revoke
+    sm = srv.SessionManager("unit-test-secret", ttl_sec=600, redis_client=None)
+    tok = sm.create("admin")
+    assert sm.verify(tok) == "admin"
+    assert sm.verify(tok + "tampered") is None
+    sm.revoke(tok)
+    assert sm.verify(tok) is None
 
     # 2. Right-to-left X-Forwarded-For blocks leftmost spoofing
     ip, trusted = srv._extract_client_ip(

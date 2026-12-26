@@ -3,8 +3,11 @@
 ## 1. Tự động sinh Secrets & Khởi chạy an toàn
 ### A. Chế độ Production sau NPMplus + CrowdSec + Firewall Bouncer (Khuyến nghị)
 ```bash
-# 1. Tự động sinh POSTGRES_PASSWORD, REDIS_PASSWORD, ADMIN_API_KEY, APP_SECRET_KEY (chmod 600)
+# 1. Tự động sinh POSTGRES_PASSWORD, REDIS_PASSWORD, ADMIN_PASSWORD, APP_SECRET_KEY (chmod 600)
 ./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
+
+# 2. Xem tài khoản đăng nhập Web UI vừa sinh
+grep -E '^ADMIN_' .env
 
 # 2. Chạy kèm override không mở cổng ra host (NPMplus trỏ trực tiếp tới ftu-qc-web:8313)
 docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
@@ -15,7 +18,7 @@ docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
   docker compose up -d --build
   ```
 
-### B. Chế độ Demo nhanh (mở sẵn Swagger `/docs`, không bắt buộc `X-API-Key`)
+### B. Chế độ Demo nhanh (vào thẳng giao diện, mở sẵn Swagger `/docs`)
 ```bash
 cp .env.example .env
 docker compose up -d --build
@@ -36,4 +39,4 @@ docker compose up -d --build
 ```bash
 docker compose exec web python /tests/run_checks.py
 ```
-*(Nếu đã cấu hình `ADMIN_API_KEY` trong `.env`, `run_checks.py` tự động gửi kèm header `X-API-Key`.)*
+*(Nếu đã bật `AUTH_REQUIRED=true` trong `.env`, `run_checks.py` tự động đăng nhập qua `/api/auth/login` bằng `ADMIN_USERNAME`/`ADMIN_PASSWORD`.)*
