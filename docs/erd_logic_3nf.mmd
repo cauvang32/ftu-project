@@ -1,0 +1,190 @@
+erDiagram
+    core_approval {
+        INTEGER approval_id "PK"
+        INTEGER request_id "FK"
+        INTEGER unit_id "FK"
+        INTEGER approver_id "FK"
+        TEXT decision
+        TEXT comment
+        TEXT decided_at
+    }
+    core_identifier {
+        INTEGER identifier_id "PK"
+        INTEGER person_id "FK"
+        TEXT system_name
+        TEXT external_code
+    }
+    core_person {
+        INTEGER person_id "PK"
+        TEXT full_name
+        TEXT birth_date
+        TEXT email
+        TEXT person_role
+    }
+    core_term {
+        TEXT term "PK"
+        INTEGER year
+        INTEGER semester
+    }
+    core_unit {
+        INTEGER unit_id "PK"
+        TEXT unit_code
+        TEXT unit_name
+    }
+    fact_request {
+        INTEGER request_id "PK"
+        INTEGER person_id "FK"
+        INTEGER unit_id "FK"
+        INTEGER assignee_id "FK"
+        TEXT term "FK"
+        TEXT type
+        TEXT status
+        INTEGER retention_years
+        TEXT opened_at
+        TEXT closed_at
+    }
+    qc_accreditation_criterion {
+        INTEGER criterion_id "PK"
+        TEXT standard_name
+        INTEGER program_id "FK"
+        TEXT criterion_code
+        TEXT description
+    }
+    qc_audit_log {
+        INTEGER log_id "PK"
+        TEXT table_name
+        INTEGER record_id
+        TEXT action
+        TEXT old_value
+        TEXT new_value
+        INTEGER changed_by "FK"
+        TEXT changed_at
+    }
+    qc_diploma_verification {
+        INTEGER verify_id "PK"
+        INTEGER request_id "FK"
+        TEXT requester_org
+        TEXT submitted_serial
+        INTEGER diploma_id "FK"
+        TEXT verify_result
+    }
+    qc_evidence {
+        INTEGER evidence_id "PK"
+        TEXT evidence_code
+        TEXT title
+        INTEGER owner_unit_id "FK"
+        TEXT issue_date
+        TEXT file_uri
+    }
+    qc_evidence_criterion {
+        INTEGER evidence_id "PK,FK"
+        INTEGER criterion_id "PK,FK"
+        INTEGER mapped_by "FK"
+        TEXT mapped_at
+    }
+    qc_grade_appeal {
+        INTEGER appeal_id "PK"
+        INTEGER request_id "FK"
+        INTEGER score_id "FK"
+        TEXT reason
+        REAL regraded_score
+        INTEGER reviewer_id "FK"
+        TEXT submitted_date
+    }
+    qc_internal_audit {
+        INTEGER audit_id "PK"
+        INTEGER request_id "FK"
+        INTEGER target_unit_id "FK"
+        TEXT audit_scope
+        TEXT finding_level
+        TEXT conclusion_text
+        TEXT zamora_doc_no
+    }
+    qc_legal_review {
+        INTEGER review_id "PK"
+        INTEGER request_id "FK"
+        INTEGER source_unit_id "FK"
+        TEXT doc_type
+        TEXT doc_title
+        TEXT compliance_status
+    }
+    qc_unit_coordination {
+        INTEGER coord_id "PK"
+        INTEGER request_id "FK"
+        INTEGER target_unit_id "FK"
+        TEXT task_summary
+        TEXT due_date
+        TEXT responded_at
+        INTEGER reminder_count
+        TEXT handoff_channel
+    }
+    ug_class_section {
+        INTEGER section_id "PK"
+        TEXT section_code
+        INTEGER course_id "FK"
+        TEXT term "FK"
+        INTEGER lecturer_id "FK"
+    }
+    ug_course {
+        INTEGER course_id "PK"
+        TEXT course_code
+        TEXT course_name
+        INTEGER credits
+        INTEGER faculty_id "FK"
+    }
+    ug_diploma {
+        INTEGER diploma_id "PK"
+        TEXT serial_no
+        INTEGER student_id "FK"
+        INTEGER program_id "FK"
+        INTEGER grad_year
+        TEXT degree_type
+    }
+    ug_exam_score {
+        INTEGER score_id "PK"
+        INTEGER student_id "FK"
+        INTEGER section_id "FK"
+        TEXT exam_kind
+        REAL original_grade
+        TEXT published_at
+    }
+    ug_program {
+        INTEGER program_id "PK"
+        TEXT program_code
+        TEXT program_name
+        INTEGER faculty_id "FK"
+    }
+    core_person ||--o{ core_approval : "approver_id"
+    core_person ||--o{ core_identifier : "person_id"
+    core_person ||--o{ fact_request : "assignee_id"
+    core_person ||--o{ fact_request : "person_id"
+    core_person ||--o{ qc_audit_log : "changed_by"
+    core_person ||--o{ qc_evidence_criterion : "mapped_by"
+    core_person ||--o{ qc_grade_appeal : "reviewer_id"
+    core_person ||--o{ ug_class_section : "lecturer_id"
+    core_person ||--o{ ug_diploma : "student_id"
+    core_person ||--o{ ug_exam_score : "student_id"
+    core_term ||--o{ fact_request : "term"
+    core_term ||--o{ ug_class_section : "term"
+    core_unit ||--o{ core_approval : "unit_id"
+    core_unit ||--o{ fact_request : "unit_id"
+    core_unit ||--o{ qc_evidence : "owner_unit_id"
+    core_unit ||--o{ qc_internal_audit : "target_unit_id"
+    core_unit ||--o{ qc_legal_review : "source_unit_id"
+    core_unit ||--o{ qc_unit_coordination : "target_unit_id"
+    core_unit ||--o{ ug_course : "faculty_id"
+    core_unit ||--o{ ug_program : "faculty_id"
+    fact_request ||--o{ core_approval : "request_id"
+    fact_request ||--o{ qc_diploma_verification : "request_id"
+    fact_request ||--o{ qc_grade_appeal : "request_id"
+    fact_request ||--o{ qc_internal_audit : "request_id"
+    fact_request ||--o{ qc_legal_review : "request_id"
+    fact_request ||--o{ qc_unit_coordination : "request_id"
+    qc_accreditation_criterion ||--o{ qc_evidence_criterion : "criterion_id"
+    qc_evidence ||--o{ qc_evidence_criterion : "evidence_id"
+    ug_class_section ||--o{ ug_exam_score : "section_id"
+    ug_course ||--o{ ug_class_section : "course_id"
+    ug_diploma ||--o{ qc_diploma_verification : "diploma_id"
+    ug_exam_score ||--o{ qc_grade_appeal : "score_id"
+    ug_program ||--o{ qc_accreditation_criterion : "program_id"
+    ug_program ||--o{ ug_diploma : "program_id"

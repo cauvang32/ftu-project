@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)</title>
+<style>
+  :root {
+    --navy: #0f2942;
+    --navy-2: #193c5e;
+    --crimson: #9e1b32;
+    --gold: #c59b27;
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --ink: #1b2430;
+    --muted: #5a6675;
+    --border: #d8e0ea;
+    --ok: #137333;
+    --ok-bg: #e6f4ea;
+    --err: #b31412;
+    --err-bg: #fce8e6;
+    --warn: #b06000;
+    --warn-bg: #fef7e0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  header {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-2) 100%);
+    color: #fff;
+    padding: 16px 24px;
+    border-bottom: 4px solid var(--crimson);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 1.25rem;
+    letter-spacing: -0.01em;
+  }
+  .brand p {
+    margin: 2px 0 0;
+    font-size: 0.85rem;
+    color: #d6e2ef;
+  }
+  .hdr-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: rgba(255,255,255,0.14);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+  .badge.ok { background: #186432; border-color: #34a853; }
+  .badge.warn { background: #7a4600; border-color: #fbbc04; }
+  button {
+    font-family: inherit;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 7px 13px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    transition: background .15s, border-color .15s, transform .05s;
+  }
+  button:hover { background: #eef3f8; border-color: #b7c5d6; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+  button.primary:hover { background: var(--navy-2); }
+  button.danger { background: var(--crimson); color: #fff; border-color: var(--crimson); }
+  button.danger:hover { background: #7f1427; }
+  button.success { background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.success:hover { background: #0e5826; }
+  button.sm { padding: 4px 9px; font-size: 0.78rem; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .tabs {
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tab-btn {
+    border: none;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    padding: 12px 16px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .tab-btn:hover { color: var(--navy); background: #f8fafc; }
+  .tab-btn.active { color: var(--crimson); border-bottom-color: var(--crimson); }
+  main {
+    max-width: 1320px;
+    margin: 20px auto;
+    padding: 0 20px 40px;
+  }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(15,41,66,0.05);
+    margin-bottom: 16px;
+  }
+  .card h2, .card h3 {
+    margin: 0 0 10px;
+    font-size: 1.02rem;
+    color: var(--navy);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kpi-val { font-size: 1.9rem; font-weight: 700; color: var(--navy); line-height: 1.1; }
+  .kpi-lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  input[type="text"], input[type="number"], input[type="date"], select {
+    font-family: inherit;
+    font-size: 0.88rem;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    overflow-x: auto;
+    margin: 8px 0 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .alert {
+    padding: 11px 14px;
+    border-radius: 8px;
+    margin: 10px 0;
+    font-size: 0.88rem;
+    border-left: 4px solid;
+  }
+  .alert.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  .alert.err { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+  .alert.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .tbl-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    margin-top: 6px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: #f1f5f9;
+    color: var(--navy);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  tr:hover td { background: #f8fafc; }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-family: var(--mono);
+  }
+  .pill.received { background: #e8f0fe; color: #1967d2; }
+  .pill.processing { background: #fef7e0; color: #b06000; }
+  .pill.need_info { background: #fce8e6; color: #c5221f; }
+  .pill.forwarded { background: #f3e8fd; color: #7627bb; }
+  .pill.completed { background: #e6f4ea; color: #137333; }
+  .pill.pass { background: var(--ok-bg); color: var(--ok); }
+  .pill.fail { background: var(--err-bg); color: var(--err); }
+  .q-layout {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 900px) { .q-layout { grid-template-columns: 1fr; } }
+  .q-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    margin-bottom: 6px;
+    border-radius: 7px;
+    background: #fff;
+    font-weight: 500;
+  }
+  .q-item.active { border-color: var(--crimson); background: #fdf2f4; color: var(--crimson); }
+  .q-item b { font-family: var(--mono); margin-right: 6px; }
+  .muted { color: var(--muted); font-size: 0.83rem; }
+  code { font-family: var(--mono); font-size: 0.84em; background: #eef2f6; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Phòng Quản lý chất lượng và Tuân thủ · FTU (TINE313)</h1>
+    <p>Hệ thống CSDL tập trung 3NF — Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ · Mở rộng Mảng 5</p>
+  </div>
+  <div class="hdr-actions">
+    <span class="badge" id="engineBadge">Đang kết nối...</span>
+    <span class="badge warn" id="migBadge">Chưa mở rộng Mảng 5</span>
+    <button class="danger sm" onclick="resetDb()">Reset Demo DB</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab-btn active" onclick="switchTab(0, this)">1. Tổng quan &amp; ERD 3NF</button>
+  <button class="tab-btn" onclick="switchTab(1, this)">2. Demo Phúc khảo (Live Workflow)</button>
+  <button class="tab-btn" onclick="switchTab(2, this)">3. 14 Truy vấn (OP-01..08 &amp; Q-01..06)</button>
+  <button class="tab-btn" onclick="switchTab(3, this)">4. Mở rộng Mảng 5 &amp; Auto-Test</button>
+</nav>
+
+<main>
+  <!-- TAB 1 -->
+  <section class="panel active" id="tab0">
+    <div class="grid-4" id="kpiGrid"></div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Phân bố hồ sơ theo 5 trạng thái chuẩn khảo sát</h3>
+        <div class="tbl-wrap"><table id="statusTbl"></table></div>
+      </div>
+      <div class="card">
+        <h3>Phân bố hồ sơ theo mảng nghiệp vụ</h3>
+        <div class="tbl-wrap"><table id="typeTbl"></table></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>
+        <span>Sơ đồ ERD chuẩn 3NF (đọc trực tiếp từ metadata CSDL)</span>
+        <button class="sm primary" onclick="copyErd()">Copy Mermaid ERD</button>
+      </h3>
+      <p class="muted">Dán mã Mermaid dưới đây vào <code>mermaid.live</code> để xuất SVG/PNG cho báo cáo 31/12.</p>
+      <pre id="erdBox">Đang tải sơ đồ ERD...</pre>
+    </div>
+  </section>
+
+  <!-- TAB 2 -->
+  <section class="panel" id="tab1">
+    <div class="card">
+      <h3>Bước 1 — Tra cứu mã sinh viên liên thông từ Edusoft (<code>core_identifier</code>)</h3>
+      <div class="row">
+        <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft (vd: 2311110001)">
+        <button class="primary" onclick="doLookup()">Tra cứu Edusoft</button>
+        <button onclick="document.getElementById('lookupCode').value='2311110001'; doLookup()">SV Demo 2311110001</button>
+        <button onclick="document.getElementById('lookupCode').value='2311110002'; doLookup()">SV 2311110002</button>
+        <span class="muted">Ngày tham chiếu demo: <b>2026-12-26</b> · Hạn phúc khảo: <b>5 ngày làm việc</b></span>
+      </div>
+      <div id="lookupMsg"></div>
+      <div id="lookupResult"></div>
+    </div>
+
+    <div class="card">
+      <h3>Bước 2 — Danh sách đơn phúc khảo &amp; Kiểm chứng Trigger phê duyệt</h3>
+      <p class="muted">Thử bấm <b>Thử đóng chưa duyệt</b> ở đơn <code>received</code> để xem Trigger chặn; hoặc <b>Chuyển Khoa</b> → <b>Phê duyệt &amp; Nhập điểm mới</b> để xem <code>qc_audit_log</code> tự động ghi nhận.</p>
+      <div id="appealMsg"></div>
+      <div class="tbl-wrap"><table id="appealsTbl"></table></div>
+    </div>
+
+    <div class="card">
+      <h3>Bước 3 — Nhật ký kiểm toán chỉnh sửa tự động (<code>qc_audit_log</code>)</h3>
+      <div class="tbl-wrap"><table id="auditTbl"></table></div>
+    </div>
+  </section>
+
+  <!-- TAB 3 -->
+  <section class="panel" id="tab2">
+    <div class="q-layout">
+      <div>
+        <div class="card">
+          <h3>Danh mục 14 truy vấn</h3>
+          <div id="queryList"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3 id="qTitle">Chọn một truy vấn ở cột bên trái</h3>
+          <p class="muted" id="qMeta"></p>
+          <pre id="qSql">-- SQL sẽ hiển thị tại đây</pre>
+        </div>
+        <div class="card">
+          <h3>Kết quả thực thi</h3>
+          <div id="qErr"></div>
+          <div class="tbl-wrap"><table id="qTbl"></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4 -->
+  <section class="panel" id="tab3">
+    <div class="grid-2">
+      <div class="card">
+        <h3>
+          <span>Mở rộng an toàn Mảng 5: Tiếp công dân &amp; Khiếu nại</span>
+          <button class="primary" id="migBtn" onclick="applyMigration()">Áp dụng Migration Mảng 5</button>
+        </h3>
+        <p class="muted">Chỉ thêm bảng mới <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> — <b>không đổi tên/xóa cột cũ</b> nên 13/13 truy vấn trước đó vẫn chạy nguyên vẹn.</p>
+        <div id="migMsg"></div>
+        <pre id="migSql">Đang tải nội dung migration...</pre>
+      </div>
+      <div class="card">
+        <h3>
+          <span>Bộ kiểm thử tự động toàn diện (32 Test Cases)</span>
+          <button class="success" onclick="runTests()">Chạy Auto-Test (32 ca)</button>
+        </h3>
+        <p class="muted">Kiểm tra: 4 ca Negative (CHECK, UNIQUE, Trigger 5 ngày làm việc, Trigger chặn đóng đơn chưa duyệt) + 13 truy vấn trước migration + Migration Mảng 5 + 14 truy vấn hồi quy sau migration.</p>
+        <div id="testSummary"></div>
+        <div class="tbl-wrap"><table id="testTbl"></table></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API = async (url, opts={}) => {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || data.detail || ('HTTP ' + res.status));
+    err.payload = data;
+    throw err;
+  }
+  return data;
+};
+
+function esc(v) {
+  if (v === null || v === undefined) return '<span class="muted">NULL</span>';
+  return String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function renderTable(el, rows, extraFormatter) {
+  if (!rows || !rows.length) {
+    el.innerHTML = '<tr><td class="muted">Không có dữ liệu.</td></tr>';
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  let html = '<thead><tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + (extraFormatter ? '<th>Thao tác</th>' : '') + '</tr></thead><tbody>';
+  for (const r of rows) {
+    html += '<tr>' + cols.map(c => {
+      const val = r[c];
+      if (c === 'status' && val) return '<td><span class="pill ' + esc(val) + '">' + esc(val) + '</span></td>';
+      return '<td>' + esc(val) + '</td>';
+    }).join('');
+    if (extraFormatter) html += '<td>' + extraFormatter(r) + '</td>';
+    html += '</tr>';
+  }
+  html += '</tbody>';
+  el.innerHTML = html;
+}
+
+function switchTab(idx, btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab' + idx).classList.add('active');
+  if (idx === 0) loadOverview();
+  if (idx === 1) { doLookup(); loadAppeals(); loadAudit(); }
+  if (idx === 2) loadQueriesList();
+  if (idx === 3) loadMigrationView();
+}
+
+async function loadHealth() {
+  const h = await API('/api/health');
+  document.getElementById('engineBadge').textContent = h.engine_label || h.engine;
+  const mb = document.getElementById('migBadge');
+  if (h.migrated) {
+    mb.textContent = 'Đã mở rộng Mảng 5 (21 bảng)';
+    mb.className = 'badge ok';
+  } else {
+    mb.textContent = 'Chưa mở rộng Mảng 5 (20 bảng)';
+    mb.className = 'badge warn';
+  }
+}
+
+async function loadOverview() {
+  await loadHealth();
+  const ov = await API('/api/overview');
+  const kpis = [
+    [ov.table_count, 'Tổng số bảng CSDL (3NF)'],
+    [ov.request_count, 'Tổng hồ sơ trung tâm (fact_request)'],
+    [ov.overdue_count, 'Nhiệm vụ phối hợp đang trễ hạn'],
+    [ov.evidence_count, 'Minh chứng kiểm định dùng chung'],
+  ];
+  document.getElementById('kpiGrid').innerHTML = kpis.map(k =>
+    `<div class="card"><div class="kpi-val">${esc(k[0])}</div><div class="kpi-lbl">${esc(k[1])}</div></div>`
+  ).join('');
+  renderTable(document.getElementById('statusTbl'), ov.by_status);
+  renderTable(document.getElementById('typeTbl'), ov.by_type);
+  const erd = await API('/api/erd');
+  document.getElementById('erdBox').textContent = erd.mermaid;
+}
+
+function copyErd() {
+  navigator.clipboard.writeText(document.getElementById('erdBox').textContent);
+  alert('Đã sao chép mã Mermaid ERD vào clipboard!');
+}
+
+async function doLookup() {
+  const code = document.getElementById('lookupCode').value.trim();
+  const box = document.getElementById('lookupResult');
+  const msg = document.getElementById('lookupMsg');
+  msg.innerHTML = '';
+  if (!code) return;
+  try {
+    const d = await API('/api/lookup?code=' + encodeURIComponent(code));
+    let html = `<div class="alert ok">Tìm thấy <b>${esc(d.person.full_name)}</b> (${esc(d.person.email)}) · Vai trò: <code>${esc(d.person.person_role)}</code></div>`;
+    html += `<p class="muted"><b>Mã định danh liên thông:</b> ` + d.identifiers.map(i => `<code>${esc(i.system_name)}: ${esc(i.external_code)}</code>`).join(' · ') + `</p>`;
+    if (d.scores.length) {
+      html += `<div class="tbl-wrap"><table><thead><tr><th>score_id</th><th>Học phần</th><th>Kỳ</th><th>Điểm gốc</th><th>Công bố</th><th>Tình trạng hạn 5 ngày làm việc</th><th>Nộp đơn ngày 2026-12-26</th></tr></thead><tbody>`;
+      for (const s of d.scores) {
+        const badge = s.already_appealed ? '<span class="pill forwarded">Đã có đơn</span>' : (s.eligible ? '<span class="pill completed">Còn hạn</span>' : '<span class="pill need_info">Quá hạn 5 ngày LV</span>');
+        const btn = s.already_appealed
+          ? '<span class="muted">Đã nộp</span>'
+          : `<button class="sm ${s.eligible ? 'success' : 'danger'}" onclick="submitAppeal(${s.score_id})">${s.eligible ? 'Nộp phúc khảo' : 'Thử nộp quá hạn (Test Trigger)'}</button>`;
+        html += `<tr><td>${s.score_id}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td>${esc(s.term)}</td><td><b>${esc(s.original_grade)}</b></td><td>${esc(s.published_at)}</td><td>${badge}</td><td>${btn}</td></tr>`;
+      }
+      html += `</tbody></table></div>`;
+    }
+    box.innerHTML = html;
+  } catch (e) {
+    box.innerHTML = '';
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function submitAppeal(scoreId) {
+  const msg = document.getElementById('lookupMsg');
+  try {
+    const res = await API('/api/appeals', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        score_id: scoreId,
+        reason: 'Đề nghị rà soát lại điểm bài thi kết thúc học phần',
+        submitted_date: '2026-12-26'
+      })
+    });
+    msg.innerHTML = `<div class="alert ok">Nộp đơn thành công! request_id = <b>${res.request_id}</b>, appeal_id = <b>${res.appeal_id}</b></div>`;
+    await doLookup();
+    await loadAppeals();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err"><b>Bị CSDL chặn đúng nghiệp vụ:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre>${esc(e.payload.sql)}</pre>` : ''}</div>`;
+  }
+}
+
+async function loadAppeals() {
+  const d = await API('/api/appeals');
+  renderTable(document.getElementById('appealsTbl'), d.rows, r => {
+    if (r.status === 'completed') return '<span class="muted">Đã hoàn tất</span>';
+    return `
+      <div class="row">
+        <button class="sm" onclick="forwardReq(${r.request_id})">Chuyển Khoa</button>
+        <button class="sm danger" onclick="tryComplete(${r.request_id})">Thử đóng chưa duyệt</button>
+        <input type="number" step="0.25" min="0" max="10" value="8.0" id="sc_${r.request_id}" style="width:74px;padding:3px 6px">
+        <button class="sm success" onclick="approveReq(${r.request_id})">Phê duyệt &amp; Đổi điểm</button>
+      </div>`;
+  });
+}
+
+async function forwardReq(rid) {
+  const msg = document.getElementById('appealMsg');
+  try {
+    const d = await API(`/api/requests/${rid}/forward`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function tryComplete(rid) {
+  const msg = document.getElementById('appealMsg');
+  try {
+    const d = await API(`/api/requests/${rid}/complete`, { method: 'POST' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err"><b>Trigger chặn đóng đơn chưa duyệt:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre>${esc(e.payload.sql)}</pre>` : ''}</div>`;
+  }
+}
+
+async function approveReq(rid) {
+  const msg = document.getElementById('appealMsg');
+  const val = parseFloat(document.getElementById('sc_' + rid).value);
+  try {
+    const d = await API(`/api/requests/${rid}/approve`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ regraded_score: val, comment: 'Khoa đã chấm lại & Phòng QLCL&TT phê duyệt' })
+    });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadAudit() {
+  const d = await API('/api/audit');
+  renderTable(document.getElementById('auditTbl'), d.rows);
+}
+
+let activeQueryCode = null;
+async function loadQueriesList() {
+  const d = await API('/api/queries');
+  const box = document.getElementById('queryList');
+  box.innerHTML = d.queries.map(q => `
+    <button class="q-item ${q.code === activeQueryCode ? 'active' : ''}" ${q.locked ? 'disabled' : ''} onclick="runQuery('${q.code}', this)">
+      <b>${esc(q.code)}</b> ${esc(q.title)} ${q.locked ? '<span class="pill need_info">Cần Migration</span>' : ''}
+    </button>
+  `).join('');
+  if (!activeQueryCode && d.queries.length) {
+    const first = box.querySelector('.q-item:not([disabled])');
+    if (first) first.click();
+  }
+}
+
+async function runQuery(code, btn) {
+  activeQueryCode = code;
+  document.querySelectorAll('.q-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  document.getElementById('qErr').innerHTML = '';
+  try {
+    const d = await API('/api/queries/' + encodeURIComponent(code));
+    document.getElementById('qTitle').textContent = `${d.code} — ${d.title}`;
+    document.getElementById('qMeta').textContent = `Số dòng trả về: ${d.row_count} · Thời gian thực thi: ${d.elapsed_ms} ms`;
+    document.getElementById('qSql').textContent = d.sql;
+    renderTable(document.getElementById('qTbl'), d.rows);
+  } catch (e) {
+    document.getElementById('qErr').innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+    document.getElementById('qTbl').innerHTML = '';
+  }
+}
+
+async function loadMigrationView() {
+  await loadHealth();
+  const d = await API('/api/migration');
+  document.getElementById('migSql').textContent = d.sql;
+  const btn = document.getElementById('migBtn');
+  btn.disabled = !!d.migrated;
+  btn.textContent = d.migrated ? 'Đã áp dụng Mảng 5' : 'Áp dụng Migration Mảng 5';
+}
+
+async function applyMigration() {
+  const msg = document.getElementById('migMsg');
+  try {
+    const d = await API('/api/migrate', { method: 'POST' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadMigrationView();
+    await loadOverview();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function runTests() {
+  const sum = document.getElementById('testSummary');
+  sum.innerHTML = '<div class="alert warn">Đang chạy 32 ca kiểm thử trong DB/schema sandbox tách biệt...</div>';
+  try {
+    const d = await API('/api/tests', { method: 'POST' });
+    sum.innerHTML = `<div class="alert ${d.passed === d.total ? 'ok' : 'err'}"><b>Kết quả: ${d.passed}/${d.total} PASS</b> (${d.elapsed_ms} ms)</div>`;
+    renderTable(document.getElementById('testTbl'), d.cases.map(c => ({
+      nhóm: c.group,
+      tên_kiểm_thử: c.name,
+      trạng_thái: c.ok ? 'PASS' : 'FAIL',
+      chi_tiết: c.detail
+    })));
+  } catch (e) {
+    sum.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function resetDb() {
+  if (!confirm('Đưa CSDL demo về trạng thái ban đầu trước migration?')) return;
+  await API('/api/reset', { method: 'POST' });
+  activeQueryCode = null;
+  document.getElementById('lookupMsg').innerHTML = '';
+  document.getElementById('appealMsg').innerHTML = '';
+  document.getElementById('migMsg').innerHTML = '';
+  await loadOverview();
+  await doLookup();
+  await loadAppeals();
+  await loadAudit();
+  await loadMigrationView();
+  alert('Đã reset CSDL demo về trạng thái sạch ban đầu!');
+}
+
+loadOverview();
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ftu_qc}
+      POSTGRES_USER: ${POSTGRES_USER:-ftu_qc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ftu_qc_secret_change_me}
+      PGDATA: /var/lib/postgresql/pgdata
+    ports:
+      - "127.0.0.1:${PG_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/01_core.sql:/docker-entrypoint-initdb.d/01_core.sql:ro
+      - ./db/02_external.sql:/docker-entrypoint-initdb.d/02_external.sql:ro
+      - ./db/03_qc_schema.sql:/docker-entrypoint-initdb.d/03_qc_schema.sql:ro
+      - ./db/04_triggers_views.sql:/docker-entrypoint-initdb.d/04_triggers_views.sql:ro
+      - ./db/05_seed.sql:/docker-entrypoint-initdb.d/05_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ftu_qc} -d ${POSTGRES_DB:-ftu_qc}"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  web:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ftu_qc}:${POSTGRES_PASSWORD:-ftu_qc_secret_change_me}@db:5432/${POSTGRES_DB:-ftu_qc}
+      DB_DIR: /db
+    ports:
+      - "${APP_PORT:-8313}:8313"
+    volumes:
+      - ./db:/db:ro
+      - ./tests:/tests:ro
+
+volumes:
+  pgdata:

@@ -1,0 +1,93 @@
+name: CI — Dual-Engine Tests (SQLite & PostgreSQL)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-local-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Create venv & install test dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip pytest httpx
+
+      - name: Run 32-case Local SQLite CLI self-test
+        run: .venv/bin/python local-sqlite/ftu_qc_mac_x86.py --test
+
+      - name: Run Bulk Generator verify & EXPLAIN benchmark (medium)
+        run: |
+          .venv/bin/python testing/generate_test_data.py \
+            --target sqlite \
+            --db /tmp/ci_medium.db \
+            --scale medium \
+            --verify \
+            --benchmark
+
+      - name: Run Pytest suite (SQLite & Parity)
+        env:
+          SKIP_DOCKER_TESTS: "1"
+        run: .venv/bin/pytest -v tests/test_dual_engine.py
+
+  test-postgres-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Create venv & install test + PostgreSQL dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip pytest httpx "psycopg[binary]>=3.2.0"
+
+      - name: Boot PostgreSQL + FastAPI Docker Compose stack
+        working-directory: server-postgres
+        run: |
+          cp -n .env.example .env || true
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8313/api/health; then
+              echo ""
+              break
+            fi
+            sleep 2
+          done
+
+      - name: Run 32-case PostgreSQL Sandbox Auto-Test CLI
+        working-directory: server-postgres
+        run: docker compose exec -T web python /tests/run_checks.py
+
+      - name: Run Bulk Generator against live PostgreSQL + EXPLAIN ANALYZE
+        run: |
+          .venv/bin/python testing/generate_test_data.py \
+            --target postgres \
+            --dsn "postgresql://ftu_qc:ftu_qc_secret_change_me@127.0.0.1:5432/ftu_qc" \
+            --scale medium \
+            --verify \
+            --benchmark
+
+      - name: Reset demo database & run full Pytest suite (both engines)
+        run: |
+          curl -fsS -X POST http://127.0.0.1:8313/api/reset
+          .venv/bin/pytest -v tests/test_dual_engine.py
+
+      - name: Tear down Docker stack
+        if: always()
+        working-directory: server-postgres
+        run: docker compose down -v

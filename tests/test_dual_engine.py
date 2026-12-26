@@ -1,0 +1,321 @@
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCAL_SCRIPT = ROOT / "local-sqlite" / "ftu_qc_mac_x86.py"
+BULK_SCRIPT = ROOT / "testing" / "generate_test_data.py"
+PG_DIR = ROOT / "server-postgres"
+ZIP_PATH = ROOT / "ftu-qc-postgres-server.zip"
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _docker_server_ready() -> bool:
+    if os.environ.get("SKIP_DOCKER_TESTS") == "1":
+        return False
+    try:
+        r = httpx.get("http://127.0.0.1:8313/api/health", timeout=2.0)
+        return r.status_code == 200 and r.json().get("engine") == "postgres"
+    except Exception:
+        return False
+
+
+def _run_e2e_workflow(base_url: str, expected_engine: str):
+    with httpx.Client(base_url=base_url, timeout=10.0) as client:
+        r = client.post("/api/reset")
+        assert r.status_code == 200
+
+        h = client.get("/api/health")
+        assert h.status_code == 200
+        h_json = h.json()
+        assert h_json["engine"] == expected_engine
+        assert h_json["migrated"] is False
+
+        ov = client.get("/api/overview").json()
+        assert ov["table_count"] == 20
+        assert ov["request_count"] == 9
+        assert ov["overdue_count"] == 3
+        assert ov["evidence_count"] == 4
+
+        erd = client.get("/api/erd").json()
+        assert "erDiagram" in erd["mermaid"]
+        assert "fact_request" in erd["mermaid"]
+
+        lk = client.get("/api/lookup", params={"code": "2311110001"})
+        assert lk.status_code == 200
+        lk_json = lk.json()
+        assert lk_json["person"]["full_name"] == "Nguyễn Minh Anh"
+        assert len(lk_json["scores"]) == 2
+
+        # Expired score (2026-12-01 vs 2026-12-26) -> blocked by 5 working-days trigger
+        expired = client.post("/api/appeals", json={"score_id": 2, "submitted_date": "2026-12-26"})
+        assert expired.status_code == 400
+        assert "5 ngay lam viec" in expired.json()["error"]
+
+        # Valid score (2026-12-23 vs 2026-12-26) -> succeeds
+        valid = client.post("/api/appeals", json={"score_id": 1, "submitted_date": "2026-12-26"})
+        assert valid.status_code == 200
+        # PostgreSQL IDENTITY sequences do not roll back after failed earlier inserts (11 vs SQLite 10)
+        assert valid.json()["request_id"] >= 10
+        assert valid.json()["appeal_id"] >= 4
+
+        # Forward request #3
+        fwd = client.post("/api/requests/3/forward", json={})
+        assert fwd.status_code == 200
+
+        # Attempt closing request #3 without approval -> blocked by trigger
+        unapproved = client.post("/api/requests/3/complete")
+        assert unapproved.status_code == 400
+        assert "core_approval" in unapproved.json()["error"]
+
+        # Approve request #3 with regraded_score -> succeeds + writes qc_audit_log
+        approved = client.post("/api/requests/3/approve", json={"regraded_score": 8.25})
+        assert approved.status_code == 200
+
+        audit = client.get("/api/audit").json()
+        assert len(audit["rows"]) >= 3
+
+        # Pre-migration queries (13 unlocked, Q-06 locked)
+        ql = client.get("/api/queries").json()
+        assert len(ql["queries"]) == 14
+        assert client.get("/api/queries/Q-06").status_code == 400
+        for q in ql["queries"]:
+            if not q["locked"]:
+                qr = client.get(f"/api/queries/{q['code']}")
+                assert qr.status_code == 200, (q["code"], qr.text)
+                assert qr.json()["row_count"] > 0
+
+        # Apply safe migration Mảng 5 & verify Q-06 unlocks
+        mig = client.post("/api/migrate")
+        assert mig.status_code == 200
+        q6 = client.get("/api/queries/Q-06")
+        assert q6.status_code == 200
+        assert q6.json()["row_count"] == 1
+
+        # Sandbox 32-case self-test
+        tests_res = client.post("/api/tests")
+        assert tests_res.status_code == 200
+        assert tests_res.json()["passed"] == 32
+        assert tests_res.json()["total"] == 32
+
+        # Reset DB cleanly back to 20 tables & 9 requests
+        assert client.post("/api/reset").status_code == 200
+        ov_after = client.get("/api/overview").json()
+        assert ov_after["table_count"] == 20
+        assert ov_after["request_count"] == 9
+
+
+def test_local_sqlite_cli_32_checks():
+    res = subprocess.run(
+        [sys.executable, str(LOCAL_SCRIPT), "--test"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + "\n" + res.stderr
+    assert "32/32 PASS" in res.stdout
+
+
+def test_local_sqlite_erd_generation(tmp_path):
+    db_file = tmp_path / "erd_check.db"
+    res = subprocess.run(
+        [sys.executable, str(LOCAL_SCRIPT), "--erd", "--db", str(db_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.startswith("erDiagram")
+    assert "fact_request" in res.stdout
+    assert "qc_grade_appeal" in res.stdout
+
+
+def test_local_sqlite_http_e2e(tmp_path):
+    port = _free_port()
+    db_file = tmp_path / "e2e_sqlite.db"
+    proc = subprocess.Popen(
+        [sys.executable, str(LOCAL_SCRIPT), "--port", str(port), "--db", str(db_file), "--no-browser"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(40):
+            try:
+                if httpx.get(f"{base}/api/health", timeout=1.0).status_code == 200:
+                    break
+            except Exception:
+                time.sleep(0.1)
+        _run_e2e_workflow(base, "sqlite")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+@pytest.mark.parametrize("scale", ["small", "medium"])
+def test_bulk_generator_sqlite_verify_and_indexes(tmp_path, scale):
+    db_file = tmp_path / f"bulk_{scale}.db"
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(BULK_SCRIPT),
+            "--target",
+            "sqlite",
+            "--db",
+            str(db_file),
+            "--scale",
+            scale,
+            "--verify",
+            "--benchmark",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + "\n" + res.stderr
+    assert "34/34 PASS" in res.stdout
+    assert "USING INDEX ix_fact_req_person_term" in res.stdout
+    assert "USING COVERING INDEX ix_fact_req_status_type" in res.stdout
+    assert "USING INDEX ix_coord_due" in res.stdout
+    assert "USING COVERING INDEX ix_ev_crit_criterion" in res.stdout
+
+
+def test_bulk_generator_export_postgres_sql(tmp_path):
+    out_sql = tmp_path / "bulk_pg.sql"
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(BULK_SCRIPT),
+            "--export-sql",
+            str(out_sql),
+            "--dialect",
+            "postgres",
+            "--scale",
+            "small",
+            "--with-complaints",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    txt = out_sql.read_text(encoding="utf-8")
+    assert "INSERT INTO core_unit" in txt
+    assert "Phòng Quản lý chất lượng và Tuân thủ" in txt
+    assert "INSERT INTO qc_complaint" in txt
+    assert "pg_get_serial_sequence" in txt
+
+
+def test_cross_engine_schema_and_static_parity():
+    def extract_tables_cols(sql_text: str):
+        tbls = {}
+        for m in re.finditer(r"CREATE TABLE(?:\s+IF NOT EXISTS)?\s+(\w+)\s*\((.*?)\n\);", sql_text, re.S):
+            cols = []
+            for line in m.group(2).splitlines():
+                line = line.strip()
+                if not line or line.startswith("--") or line.upper().startswith(
+                    ("UNIQUE", "PRIMARY KEY", "CHECK", "FOREIGN KEY", "CONSTRAINT")
+                ):
+                    continue
+                cols.append(line.split()[0])
+            tbls[m.group(1)] = cols
+        return tbls
+
+    pg_sql = "\n".join(
+        (PG_DIR / "db" / f).read_text(encoding="utf-8")
+        for f in ["01_core.sql", "02_external.sql", "03_qc_schema.sql", "migrations/migration_001_complaints.sql"]
+    )
+    pg_tbls = extract_tables_cols(pg_sql)
+
+    spec = importlib.util.spec_from_file_location("mac_mod", LOCAL_SCRIPT)
+    mac_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mac_mod)
+    sq_tbls = extract_tables_cols(
+        "\n".join([mac_mod.SQL_CORE, mac_mod.SQL_EXTERNAL, mac_mod.SQL_QC, mac_mod.SQL_MIGRATION_001])
+    )
+
+    assert len(pg_tbls) == 21
+    assert set(pg_tbls) == set(sq_tbls)
+    for t in pg_tbls:
+        assert pg_tbls[t] == sq_tbls[t], f"Column mismatch on {t}"
+
+    # 14 queries in 06_queries.sql
+    q_txt = (PG_DIR / "db" / "06_queries.sql").read_text(encoding="utf-8")
+    codes = [
+        m.group(1).strip()
+        for m in re.finditer(r"^-- === QUERY:\s*([^|]+)\|\s*([^|]+)\|\s*(\w+)\s*===$", q_txt, re.MULTILINE)
+    ]
+    assert codes == [
+        "OP-01", "OP-02", "OP-03", "OP-04", "OP-05", "OP-06", "OP-07", "OP-08",
+        "Q-01", "Q-02", "Q-03", "Q-04", "Q-05", "Q-06",
+    ]
+
+    # Offline UI parity
+    pg_html = (PG_DIR / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    assert pg_html == mac_mod.INDEX_HTML
+    assert "http://" not in pg_html and "https://" not in pg_html
+
+    # Consistent department naming
+    for p in [
+        LOCAL_SCRIPT,
+        BULK_SCRIPT,
+        PG_DIR / "app" / "server.py",
+        PG_DIR / "app" / "static" / "index.html",
+        PG_DIR / "db" / "05_seed.sql",
+    ]:
+        txt = p.read_text(encoding="utf-8")
+        assert "Phòng Quản lý chất lượng và Tuân thủ" in txt
+        assert "Khảo thí & Đảm bảo chất lượng" not in txt
+
+
+def test_postgres_zip_cleanliness():
+    assert ZIP_PATH.exists()
+    with zipfile.ZipFile(ZIP_PATH) as zf:
+        names = set(zf.namelist())
+    assert not any(n.endswith("/.env") or "__pycache__" in n for n in names), names
+    expected = {
+        "ftu-qc-postgres-server/.env.example",
+        "ftu-qc-postgres-server/README.md",
+        "ftu-qc-postgres-server/docker-compose.yml",
+        "ftu-qc-postgres-server/app/Dockerfile",
+        "ftu-qc-postgres-server/app/requirements.txt",
+        "ftu-qc-postgres-server/app/server.py",
+        "ftu-qc-postgres-server/app/static/index.html",
+        "ftu-qc-postgres-server/db/01_core.sql",
+        "ftu-qc-postgres-server/db/02_external.sql",
+        "ftu-qc-postgres-server/db/03_qc_schema.sql",
+        "ftu-qc-postgres-server/db/04_triggers_views.sql",
+        "ftu-qc-postgres-server/db/05_seed.sql",
+        "ftu-qc-postgres-server/db/06_queries.sql",
+        "ftu-qc-postgres-server/db/migrations/migration_001_complaints.sql",
+        "ftu-qc-postgres-server/tests/run_checks.py",
+    }
+    assert expected.issubset(names), expected - names
+
+
+@pytest.mark.skipif(not _docker_server_ready(), reason="PostgreSQL Docker server not running on :8313")
+def test_postgres_docker_server_openapi_and_e2e():
+    docs = httpx.get("http://127.0.0.1:8313/docs", timeout=5.0)
+    assert docs.status_code == 200
+    assert "Swagger UI" in docs.text or "OpenAPI" in docs.text
+    _run_e2e_workflow("http://127.0.0.1:8313", "postgres")

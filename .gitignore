@@ -1,0 +1,25 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment secrets
+.env
+**/.env
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# PyInstaller build outputs
+build/
+dist/
+*.spec
+
+# OS / Editor files
+.DS_Store
+.vscode/
+.idea/

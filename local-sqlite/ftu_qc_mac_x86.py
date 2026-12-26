@@ -1,0 +1,1898 @@
+#!/usr/bin/env python3
+"""
+FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)
+Bản 1: Chạy trực tiếp trên macOS x86_64 / Linux / Windows bằng 1 file Python duy nhất (SQLite 3 + Python Stdlib).
+
+Chức năng:
+  - Không phụ thuộc thư viện ngoài (0 pip packages, 0 CDN).
+  - Tự tạo & nạp CSDL SQLite chuẩn 3NF (20 bảng gốc + 4 Index + 4 Trigger + 2 View + dữ liệu mẫu FTU).
+  - Giao diện Web 4 tab tại http://127.0.0.1:8313.
+  - Chế độ --test chạy 32 ca kiểm thử tự động trong DB tạm độc lập.
+  - Chế độ --erd xuất sơ đồ Mermaid erDiagram đọc trực tiếp từ SQLite metadata.
+  - Chế độ --export-ddl <dir> xuất trọn bộ file SQLite .sql phục vụ nộp báo cáo.
+"""
+
+import argparse
+import datetime as dt
+import http.server
+import json
+import os
+import socketserver
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import webbrowser
+from pathlib import Path
+
+REFERENCE_DATE = "2026-12-26"
+DB_LOCK = threading.Lock()
+DEFAULT_DB = Path(__file__).resolve().with_name("ftu_qc_standalone.db")
+
+SQL_CORE = r"""
+CREATE TABLE core_unit (
+    unit_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    unit_code TEXT NOT NULL UNIQUE,
+    unit_name TEXT NOT NULL
+);
+
+CREATE TABLE core_term (
+    term     TEXT PRIMARY KEY,
+    year     INTEGER NOT NULL,
+    semester INTEGER NOT NULL CHECK (semester IN (1, 2, 3))
+);
+
+CREATE TABLE core_person (
+    person_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name   TEXT NOT NULL,
+    birth_date  TEXT,
+    email       TEXT UNIQUE,
+    person_role TEXT NOT NULL CHECK (person_role IN ('student', 'lecturer', 'staff', 'external'))
+);
+
+CREATE TABLE core_identifier (
+    identifier_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id     INTEGER NOT NULL REFERENCES core_person(person_id),
+    system_name   TEXT NOT NULL CHECK (system_name IN ('Edusoft', 'Zamora', 'HRM', 'AIS', 'FTUGate')),
+    external_code TEXT NOT NULL,
+    UNIQUE (system_name, external_code)
+);
+
+CREATE TABLE fact_request (
+    request_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id       INTEGER NOT NULL REFERENCES core_person(person_id),
+    unit_id         INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    assignee_id     INTEGER REFERENCES core_person(person_id),
+    term            TEXT REFERENCES core_term(term),
+    type            TEXT NOT NULL CHECK (length(trim(type)) > 0),
+    status          TEXT NOT NULL CHECK (status IN ('received', 'processing', 'need_info', 'forwarded', 'completed')),
+    retention_years INTEGER NOT NULL DEFAULT 5 CHECK (retention_years >= 1),
+    opened_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    closed_at       TEXT
+);
+
+CREATE TABLE core_approval (
+    approval_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id  INTEGER NOT NULL REFERENCES fact_request(request_id),
+    unit_id     INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    approver_id INTEGER NOT NULL REFERENCES core_person(person_id),
+    decision    TEXT NOT NULL CHECK (decision IN ('approved', 'rejected', 'need_info')),
+    comment     TEXT,
+    decided_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+SQL_EXTERNAL = r"""
+CREATE TABLE ug_program (
+    program_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    program_code TEXT NOT NULL UNIQUE,
+    program_name TEXT NOT NULL,
+    faculty_id   INTEGER NOT NULL REFERENCES core_unit(unit_id)
+);
+
+CREATE TABLE ug_course (
+    course_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_code TEXT NOT NULL UNIQUE,
+    course_name TEXT NOT NULL,
+    credits     INTEGER NOT NULL CHECK (credits > 0),
+    faculty_id  INTEGER NOT NULL REFERENCES core_unit(unit_id)
+);
+
+CREATE TABLE ug_class_section (
+    section_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    section_code TEXT NOT NULL UNIQUE,
+    course_id    INTEGER NOT NULL REFERENCES ug_course(course_id),
+    term         TEXT NOT NULL REFERENCES core_term(term),
+    lecturer_id  INTEGER NOT NULL REFERENCES core_person(person_id)
+);
+
+CREATE TABLE ug_exam_score (
+    score_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id     INTEGER NOT NULL REFERENCES core_person(person_id),
+    section_id     INTEGER NOT NULL REFERENCES ug_class_section(section_id),
+    exam_kind      TEXT NOT NULL CHECK (exam_kind IN ('final_exam', 'thesis')),
+    original_grade REAL NOT NULL CHECK (original_grade BETWEEN 0 AND 10),
+    published_at   TEXT NOT NULL,
+    UNIQUE (student_id, section_id, exam_kind)
+);
+
+CREATE TABLE ug_diploma (
+    diploma_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    serial_no   TEXT NOT NULL UNIQUE,
+    student_id  INTEGER NOT NULL REFERENCES core_person(person_id),
+    program_id  INTEGER NOT NULL REFERENCES ug_program(program_id),
+    grad_year   INTEGER NOT NULL CHECK (grad_year BETWEEN 1960 AND 2100),
+    degree_type TEXT NOT NULL CHECK (degree_type IN ('bachelor', 'master', 'vstep_cert'))
+);
+"""
+
+SQL_QC = r"""
+CREATE TABLE qc_grade_appeal (
+    appeal_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id     INTEGER NOT NULL UNIQUE REFERENCES fact_request(request_id),
+    score_id       INTEGER NOT NULL UNIQUE REFERENCES ug_exam_score(score_id),
+    reason         TEXT NOT NULL,
+    regraded_score REAL CHECK (regraded_score IS NULL OR (regraded_score BETWEEN 0 AND 10)),
+    reviewer_id    INTEGER REFERENCES core_person(person_id),
+    submitted_date TEXT NOT NULL
+);
+
+CREATE TABLE qc_diploma_verification (
+    verify_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id       INTEGER NOT NULL UNIQUE REFERENCES fact_request(request_id),
+    requester_org    TEXT NOT NULL,
+    submitted_serial TEXT NOT NULL,
+    diploma_id       INTEGER REFERENCES ug_diploma(diploma_id),
+    verify_result    TEXT NOT NULL CHECK (verify_result IN ('pending', 'valid', 'mismatch', 'not_found'))
+);
+
+CREATE TABLE qc_accreditation_criterion (
+    criterion_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    standard_name  TEXT NOT NULL,
+    program_id     INTEGER NOT NULL REFERENCES ug_program(program_id),
+    criterion_code TEXT NOT NULL,
+    description    TEXT NOT NULL,
+    UNIQUE (standard_name, program_id, criterion_code)
+);
+
+CREATE TABLE qc_evidence (
+    evidence_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_code TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    owner_unit_id INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    issue_date    TEXT NOT NULL,
+    file_uri      TEXT NOT NULL
+);
+
+CREATE TABLE qc_evidence_criterion (
+    evidence_id  INTEGER NOT NULL REFERENCES qc_evidence(evidence_id),
+    criterion_id INTEGER NOT NULL REFERENCES qc_accreditation_criterion(criterion_id),
+    mapped_by    INTEGER NOT NULL REFERENCES core_person(person_id),
+    mapped_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (evidence_id, criterion_id)
+);
+
+CREATE TABLE qc_legal_review (
+    review_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id        INTEGER NOT NULL UNIQUE REFERENCES fact_request(request_id),
+    source_unit_id    INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    doc_type          TEXT NOT NULL CHECK (doc_type IN ('regulation', 'contract', 'decision', 'mou')),
+    doc_title         TEXT NOT NULL,
+    compliance_status TEXT NOT NULL CHECK (compliance_status IN ('pending', 'compliant', 'revision_required', 'rejected'))
+);
+
+CREATE TABLE qc_internal_audit (
+    audit_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id      INTEGER NOT NULL UNIQUE REFERENCES fact_request(request_id),
+    target_unit_id  INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    audit_scope     TEXT NOT NULL,
+    finding_level   TEXT NOT NULL CHECK (finding_level IN ('none', 'minor', 'major', 'critical')),
+    conclusion_text TEXT NOT NULL,
+    zamora_doc_no   TEXT
+);
+
+CREATE TABLE qc_unit_coordination (
+    coord_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id      INTEGER NOT NULL REFERENCES fact_request(request_id),
+    target_unit_id  INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    task_summary    TEXT NOT NULL,
+    due_date        TEXT NOT NULL,
+    responded_at    TEXT,
+    reminder_count  INTEGER NOT NULL DEFAULT 0 CHECK (reminder_count >= 0),
+    handoff_channel TEXT NOT NULL CHECK (handoff_channel IN ('Zamora', 'Hardcopy', 'Zamora+Hardcopy', 'System', 'Email'))
+);
+
+CREATE TABLE qc_audit_log (
+    log_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    table_name TEXT NOT NULL,
+    record_id  INTEGER NOT NULL,
+    action     TEXT NOT NULL,
+    old_value  TEXT,
+    new_value  TEXT,
+    changed_by INTEGER REFERENCES core_person(person_id),
+    changed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX ix_fact_req_person_term ON fact_request(person_id, term);
+CREATE INDEX ix_fact_req_status_type ON fact_request(status, type);
+CREATE INDEX ix_coord_due            ON qc_unit_coordination(responded_at, due_date);
+CREATE INDEX ix_ev_crit_criterion    ON qc_evidence_criterion(criterion_id);
+"""
+
+SQL_TRIGGERS_VIEWS = r"""
+CREATE TRIGGER trg_appeal_5_working_days
+BEFORE INSERT ON qc_grade_appeal
+FOR EACH ROW
+BEGIN
+    SELECT CASE
+        WHEN julianday(NEW.submitted_date) < julianday((SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
+        THEN RAISE(ABORT, 'BUSINESS_RULE: Ngay nop don khong duoc truoc ngay cong bo diem')
+        WHEN (
+            julianday(NEW.submitted_date) - julianday((SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
+        ) > (
+            CASE strftime('%w', (SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
+                WHEN '0' THEN 5
+                WHEN '6' THEN 6
+                ELSE 7
+            END
+        )
+        THEN RAISE(ABORT, 'BUSINESS_RULE: Qua thoi han 5 ngay lam viec ke tu ngay cong bo diem')
+    END;
+END;
+
+CREATE TRIGGER trg_block_complete_without_approval
+BEFORE UPDATE OF status ON fact_request
+FOR EACH ROW
+WHEN NEW.status = 'completed'
+BEGIN
+    SELECT CASE
+        WHEN NOT EXISTS (
+            SELECT 1 FROM core_approval
+            WHERE request_id = NEW.request_id AND decision = 'approved'
+        )
+        THEN RAISE(ABORT, 'BUSINESS_RULE: Ho so phai duoc phe duyet trong core_approval moi duoc hoan tat')
+    END;
+END;
+
+CREATE TRIGGER trg_audit_request_status
+AFTER UPDATE OF status ON fact_request
+FOR EACH ROW
+WHEN OLD.status != NEW.status
+BEGIN
+    INSERT INTO qc_audit_log(table_name, record_id, action, old_value, new_value, changed_by)
+    VALUES ('fact_request', NEW.request_id, 'STATUS_CHANGE', OLD.status, NEW.status, NEW.assignee_id);
+END;
+
+CREATE TRIGGER trg_audit_appeal_regrade
+AFTER UPDATE OF regraded_score ON qc_grade_appeal
+FOR EACH ROW
+WHEN COALESCE(CAST(OLD.regraded_score AS TEXT), 'NULL') != COALESCE(CAST(NEW.regraded_score AS TEXT), 'NULL')
+BEGIN
+    INSERT INTO qc_audit_log(table_name, record_id, action, old_value, new_value, changed_by)
+    VALUES (
+        'qc_grade_appeal',
+        NEW.appeal_id,
+        'REGRADE_UPDATE',
+        COALESCE(CAST(OLD.regraded_score AS TEXT), 'NULL'),
+        COALESCE(CAST(NEW.regraded_score AS TEXT), 'NULL'),
+        NEW.reviewer_id
+    );
+END;
+
+CREATE VIEW vw_request_tracker AS
+SELECT
+    r.request_id,
+    r.type,
+    r.status,
+    r.term,
+    u.unit_code,
+    u.unit_name,
+    p.full_name AS requester_name,
+    a.full_name AS assignee_name,
+    r.opened_at,
+    r.closed_at,
+    r.retention_years,
+    (SELECT COUNT(*) FROM core_approval ap WHERE ap.request_id = r.request_id AND ap.decision = 'approved') AS approved_steps
+FROM fact_request r
+JOIN core_unit u ON u.unit_id = r.unit_id
+JOIN core_person p ON p.person_id = r.person_id
+LEFT JOIN core_person a ON a.person_id = r.assignee_id;
+
+CREATE VIEW vw_overdue_coordination AS
+SELECT
+    c.coord_id,
+    c.request_id,
+    r.type AS request_type,
+    r.status AS request_status,
+    u.unit_code AS target_unit_code,
+    u.unit_name AS target_unit_name,
+    c.task_summary,
+    c.due_date,
+    CAST(julianday('2026-12-26') - julianday(c.due_date) AS INTEGER) AS days_overdue,
+    c.reminder_count,
+    c.handoff_channel
+FROM qc_unit_coordination c
+JOIN fact_request r ON r.request_id = c.request_id
+JOIN core_unit u ON u.unit_id = c.target_unit_id
+WHERE c.responded_at IS NULL
+  AND c.due_date < '2026-12-26';
+"""
+
+SQL_SEED = r"""
+INSERT INTO core_unit(unit_id, unit_code, unit_name) VALUES
+  (1, 'QC',      'Phòng Quản lý chất lượng và Tuân thủ'),
+  (2, 'UG',      'Phòng Quản lý Đào tạo'),
+  (3, 'SA',      'Phòng Công tác Chính trị & Sinh viên'),
+  (4, 'IT',      'Trung tâm Công nghệ Thông tin'),
+  (5, 'FAC_FBF', 'Khoa Tài chính Ngân hàng'),
+  (6, 'FAC_IB',  'Viện Kinh tế và Kinh doanh quốc tế'),
+  (7, 'FIN',     'Phòng Kế hoạch - Tài chính');
+
+INSERT INTO core_term(term, year, semester) VALUES
+  ('20252', 2025, 2),
+  ('20261', 2026, 1),
+  ('20262', 2026, 2);
+
+INSERT INTO core_person(person_id, full_name, birth_date, email, person_role) VALUES
+  (1,  'Nguyễn Minh Anh',    '2005-03-14', '2311110001@ftu.edu.vn', 'student'),
+  (2,  'Trần Đức Huy',       '2005-07-22', '2311110002@ftu.edu.vn', 'student'),
+  (3,  'Lê Thảo Vy',         '2005-11-05', '2311110003@ftu.edu.vn', 'student'),
+  (4,  'Phạm Gia Khánh',     '2004-09-19', '2211110015@ftu.edu.vn', 'student'),
+  (5,  'TS. Lê Hoàng Long',  '1982-04-12', 'longlh@ftu.edu.vn',     'lecturer'),
+  (6,  'PGS.TS Vũ Thu Hà',   '1978-08-25', 'havt@ftu.edu.vn',       'lecturer'),
+  (7,  'ThS. Hoàng Quốc Nam','1988-01-30', 'namhq@ftu.edu.vn',      'lecturer'),
+  (8,  'Nguyễn Ngọc Ánh',    '1990-06-18', 'anhnn.qc@ftu.edu.vn',   'staff'),
+  (9,  'TS. Đặng Quốc Việt', '1981-12-03', 'vietdq.qc@ftu.edu.vn',  'staff'),
+  (10, 'Trần Hải Hương',     '1993-02-11', 'huongth.qc@ftu.edu.vn', 'staff'),
+  (11, 'Đại diện Vietcombank - Hội sở', '1990-01-01', 'hr.verify@vietcombank.com.vn', 'external'),
+  (12, 'Đại diện KPMG Việt Nam',        '1990-01-01', 'talent@kpmg.com.vn',           'external');
+
+INSERT INTO core_identifier(identifier_id, person_id, system_name, external_code) VALUES
+  (1,  1,  'Edusoft', '2311110001'),
+  (2,  1,  'FTUGate', 'SV-2311110001'),
+  (3,  2,  'Edusoft', '2311110002'),
+  (4,  2,  'FTUGate', 'SV-2311110002'),
+  (5,  3,  'Edusoft', '2311110003'),
+  (6,  4,  'Edusoft', '2211110015'),
+  (7,  5,  'HRM',     'GV-FTU-045'),
+  (8,  5,  'Edusoft', 'LEC_8045'),
+  (9,  5,  'AIS',     'AIS_GV_045'),
+  (10, 6,  'HRM',     'GV-FTU-019'),
+  (11, 6,  'Edusoft', 'LEC_8019'),
+  (12, 7,  'HRM',     'GV-FTU-088'),
+  (13, 8,  'HRM',     'CB-QC-001'),
+  (14, 8,  'Zamora',  'staff_qc_anhnn'),
+  (15, 9,  'HRM',     'CB-QC-002'),
+  (16, 9,  'Zamora',  'staff_qc_vietdq');
+
+INSERT INTO ug_program(program_id, program_code, program_name, faculty_id) VALUES
+  (1, 'IB-CLC',   'Kinh doanh quốc tế CLC (FIBAA)', 6),
+  (2, 'FIN-STD',  'Tài chính - Ngân hàng chuẩn (MOET)', 5),
+  (3, 'IE-FIBAA', 'Kinh tế quốc tế (FIBAA)', 6);
+
+INSERT INTO ug_course(course_id, course_code, course_name, credits, faculty_id) VALUES
+  (1, 'TINE313', 'Quản trị cơ sở dữ liệu', 3, 6),
+  (2, 'TCHE302', 'Tài chính doanh nghiệp', 3, 5),
+  (3, 'KTEE401', 'Kinh tế lượng ứng dụng', 3, 6),
+  (4, 'KLTN499', 'Khóa luận tốt nghiệp', 9, 5);
+
+INSERT INTO ug_class_section(section_id, section_code, course_id, term, lecturer_id) VALUES
+  (1, 'TINE313.20261.01', 1, '20261', 5),
+  (2, 'TCHE302.20261.01', 2, '20261', 6),
+  (3, 'KTEE401.20261.02', 3, '20261', 5),
+  (4, 'KLTN499.20261.01', 4, '20261', 7);
+
+INSERT INTO ug_exam_score(score_id, student_id, section_id, exam_kind, original_grade, published_at) VALUES
+  (1, 1, 1, 'final_exam', 7.25, '2026-12-23'),
+  (2, 1, 2, 'final_exam', 6.50, '2026-12-01'),
+  (3, 2, 1, 'final_exam', 6.00, '2026-12-21'),
+  (4, 2, 2, 'final_exam', 5.75, '2026-12-22'),
+  (5, 3, 3, 'final_exam', 7.00, '2026-12-23'),
+  (6, 4, 4, 'thesis',     8.00, '2026-12-22'),
+  (7, 3, 1, 'final_exam', 8.50, '2026-12-23');
+
+INSERT INTO ug_diploma(diploma_id, serial_no, student_id, program_id, grad_year, degree_type) VALUES
+  (1, 'FTU-2025-CN-00142',    4, 2, 2025, 'bachelor'),
+  (2, 'FTU-2026-VSTEP-00881', 1, 1, 2026, 'vstep_cert');
+
+INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status, retention_years, opened_at, closed_at) VALUES
+  (1, 2,  1, 8,  '20261', 'grade_appeal',     'completed',  5,  '2026-12-22 09:00:00', '2026-12-24 15:30:00'),
+  (2, 2,  1, 8,  '20261', 'grade_appeal',     'forwarded',  5,  '2026-12-23 10:15:00', NULL),
+  (3, 3,  1, 10, '20261', 'grade_appeal',     'received',   5,  '2026-12-24 14:20:00', NULL),
+  (4, 11, 1, 8,  '20261', 'diploma_verify',   'completed',  10, '2026-12-18 08:45:00', '2026-12-20 16:00:00'),
+  (5, 12, 1, 10, '20261', 'diploma_verify',   'need_info',  10, '2026-12-23 11:00:00', NULL),
+  (6, 5,  1, 9,  '20261', 'legal_review',     'processing', 10, '2026-12-19 09:30:00', NULL),
+  (7, 8,  1, 9,  '20261', 'legal_review',     'completed',  10, '2026-12-10 10:00:00', '2026-12-16 17:00:00'),
+  (8, 9,  1, 9,  '20261', 'internal_audit',   'completed',  10, '2026-12-05 08:30:00', '2026-12-18 16:40:00'),
+  (9, 9,  1, 8,  '20261', 'evidence_request', 'forwarded',  10, '2026-12-15 09:00:00', NULL);
+
+INSERT INTO core_approval(approval_id, request_id, unit_id, approver_id, decision, comment, decided_at) VALUES
+  (1, 1, 6, 5, 'approved', 'Hội đồng Khoa xác nhận cộng sót 0.75 điểm bài thi', '2026-12-24 11:00:00'),
+  (2, 1, 1, 9, 'approved', 'Phòng QLCL&TT phê duyệt và phát hành Zamora sang QLĐT', '2026-12-24 15:25:00'),
+  (3, 4, 1, 9, 'approved', 'Khớp sổ gốc bằng Cử nhân FTU-2025-CN-00142', '2026-12-20 15:50:00'),
+  (4, 7, 1, 9, 'approved', 'Quy chế khảo thí sửa đổi phù hợp quy định hiện hành', '2026-12-16 16:50:00'),
+  (5, 8, 1, 9, 'approved', 'Đã ban hành kết luận kiểm soát nội bộ KL-KTNB-2026/18', '2026-12-18 16:30:00');
+
+INSERT INTO qc_grade_appeal(appeal_id, request_id, score_id, reason, regraded_score, reviewer_id, submitted_date) VALUES
+  (1, 1, 3, 'Đề nghị kiểm tra lại phần cộng điểm câu 3 bài thi KTHP', 6.75, 5, '2026-12-22'),
+  (2, 2, 4, 'Đề nghị phúc khảo điểm bài thi Tài chính doanh nghiệp', NULL, 6, '2026-12-23'),
+  (3, 3, 5, 'Đề nghị xem xét lại điểm thực hành KTEE401', NULL, NULL, '2026-12-24');
+
+INSERT INTO qc_diploma_verification(verify_id, request_id, requester_org, submitted_serial, diploma_id, verify_result) VALUES
+  (1, 4, 'Ngân hàng Vietcombank - Hội sở', 'FTU-2025-CN-00142', 1, 'valid'),
+  (2, 5, 'Công ty Kiểm toán KPMG Việt Nam', 'FTU-2024-CN-99999', NULL, 'not_found');
+
+INSERT INTO qc_accreditation_criterion(criterion_id, standard_name, program_id, criterion_code, description) VALUES
+  (1, 'FIBAA',     1, 'TC 1.1', 'Mục tiêu và chuẩn đầu ra chương trình IB-CLC'),
+  (2, 'FIBAA',     1, 'TC 5.1', 'Hệ thống đảm bảo chất lượng nội bộ & khảo thí'),
+  (3, 'FIBAA',     1, 'TC 4.2', 'Minh chứng hợp tác doanh nghiệp quốc tế'),
+  (4, 'MOET_2016', 2, 'TC 1.1', 'Mục tiêu chương trình Tài chính - Ngân hàng'),
+  (5, 'MOET_2016', 2, 'TC 5.2', 'Đánh giá kết quả học tập & phúc khảo công bằng'),
+  (6, 'MOET_2016', 2, 'TC 8.3', 'Tỷ lệ sinh viên tốt nghiệp có việc làm sau 12 tháng'),
+  (7, 'FIBAA',     3, 'TC 1.1', 'Mục tiêu và cấu trúc chương trình Kinh tế quốc tế');
+
+INSERT INTO qc_evidence(evidence_id, evidence_code, title, owner_unit_id, issue_date, file_uri) VALUES
+  (1, 'H1.01.01', 'Quyết định ban hành chuẩn đầu ra các CTĐT FTU 2025-2030', 2, '2025-09-01', 'https://drive.ftu.edu.vn/qc/H1.01.01.pdf'),
+  (2, 'H5.01.02', 'Quy chế thi kết thúc học phần và phúc khảo điểm FTU',     1, '2025-10-15', 'https://drive.ftu.edu.vn/qc/H5.01.02.pdf'),
+  (3, 'H2.03.04', 'Báo cáo tổng hợp kết quả lấy ý kiến phản hồi người học',   1, '2026-06-20', 'https://drive.ftu.edu.vn/qc/H2.03.04.pdf'),
+  (4, 'H7.02.01', 'Danh mục đề tài NCKH và giảng viên hướng dẫn KLTN',        6, '2026-05-10', 'https://drive.ftu.edu.vn/qc/H7.02.01.pdf');
+
+INSERT INTO qc_evidence_criterion(evidence_id, criterion_id, mapped_by, mapped_at) VALUES
+  (1, 1, 8,  '2026-12-10 09:00:00'),
+  (1, 4, 8,  '2026-12-10 09:05:00'),
+  (1, 7, 8,  '2026-12-10 09:10:00'),
+  (2, 2, 9,  '2026-12-11 10:00:00'),
+  (2, 5, 9,  '2026-12-11 10:05:00'),
+  (3, 2, 10, '2026-12-12 14:00:00'),
+  (4, 1, 8,  '2026-12-12 15:00:00');
+
+INSERT INTO qc_legal_review(review_id, request_id, source_unit_id, doc_type, doc_title, compliance_status) VALUES
+  (1, 6, 6, 'mou',        'Dự thảo MOU hợp tác trao đổi sinh viên FTU - Kobe Univ', 'revision_required'),
+  (2, 7, 2, 'regulation', 'Quy chế đánh giá kết quả học phần trình độ đại học',     'compliant');
+
+INSERT INTO qc_internal_audit(audit_id, request_id, target_unit_id, audit_scope, finding_level, conclusion_text, zamora_doc_no) VALUES
+  (1, 8, 5, 'Kiểm tra tuân thủ quy trình lưu trữ bài thi và biên bản chấm KTHP', 'minor', 'Hoàn tất khắc phục 2 điểm thiếu chữ ký nháy tại bìa túi bài thi', 'KL-KTNB-2026/18');
+
+INSERT INTO qc_unit_coordination(coord_id, request_id, target_unit_id, task_summary, due_date, responded_at, reminder_count, handoff_channel) VALUES
+  (1, 1, 2, 'Bàn giao điểm sau phúc khảo lên Edusoft',                        '2026-12-25', '2026-12-24 15:30:00', 0, 'Zamora+Hardcopy'),
+  (2, 2, 5, 'Lập hội đồng chấm lại bài thi phúc khảo TCHE302',                '2026-12-20', NULL,                  2, 'Zamora'),
+  (3, 6, 3, 'Bổ sung ý kiến pháp lý điều khoản hỗ trợ sinh viên quốc tế MOU',  '2026-12-22', NULL,                  1, 'Zamora'),
+  (4, 9, 6, 'Cung cấp minh chứng hợp tác doanh nghiệp tiêu chí FIBAA TC 4.2', '2026-12-21', NULL,                  3, 'System'),
+  (5, 7, 2, 'Hoàn tất rà soát quy chế đánh giá học phần',                     '2026-12-17', '2026-12-16 17:00:00', 0, 'Zamora');
+
+INSERT INTO qc_audit_log(log_id, table_name, record_id, action, old_value, new_value, changed_by, changed_at) VALUES
+  (1, 'qc_grade_appeal', 1, 'REGRADE_UPDATE', 'NULL', '6.75', 5, '2026-12-24 11:05:00');
+"""
+
+SQL_MIGRATION_001 = r"""
+CREATE TABLE IF NOT EXISTS qc_complaint (
+    complaint_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id      INTEGER NOT NULL UNIQUE REFERENCES fact_request(request_id),
+    category        TEXT NOT NULL CHECK (category IN ('academic', 'tuition', 'conduct', 'administrative')),
+    is_anonymous    INTEGER NOT NULL DEFAULT 0 CHECK (is_anonymous IN (0, 1)),
+    accused_unit_id INTEGER REFERENCES core_unit(unit_id),
+    summary         TEXT NOT NULL,
+    resolution_due  TEXT NOT NULL
+);
+
+INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status, retention_years, opened_at)
+SELECT
+    (SELECT MIN(person_id) FROM core_person WHERE person_role = 'student'),
+    1,
+    (SELECT MIN(person_id) FROM core_person WHERE person_role = 'staff'),
+    '20261',
+    'complaint',
+    'processing',
+    10,
+    '2026-12-25 10:00:00'
+WHERE NOT EXISTS (SELECT 1 FROM qc_complaint);
+
+INSERT INTO qc_complaint(request_id, category, is_anonymous, accused_unit_id, summary, resolution_due)
+SELECT
+    (SELECT MAX(request_id) FROM fact_request WHERE type = 'complaint'),
+    'academic',
+    1,
+    5,
+    'Phản ánh chậm công bố lịch phúc khảo học kỳ 20261',
+    '2027-01-10'
+WHERE NOT EXISTS (SELECT 1 FROM qc_complaint);
+"""
+
+QUERIES = [
+    (
+        "OP-01",
+        "Tiếp nhận & kiểm tra điều kiện 5 ngày làm việc đơn phúc khảo điểm",
+        False,
+        """SELECT a.appeal_id, r.request_id, i.external_code AS mssv, p.full_name,
+       c.course_code, s.original_grade, s.published_at, a.submitted_date,
+       CAST(julianday(a.submitted_date) - julianday(s.published_at) AS INTEGER) AS calendar_days,
+       r.status
+FROM qc_grade_appeal a
+JOIN fact_request r ON r.request_id = a.request_id
+JOIN ug_exam_score s ON s.score_id = a.score_id
+JOIN ug_class_section cs ON cs.section_id = s.section_id
+JOIN ug_course c ON c.course_id = cs.course_id
+JOIN core_person p ON p.person_id = r.person_id
+LEFT JOIN core_identifier i ON i.person_id = p.person_id AND i.system_name = 'Edusoft'
+ORDER BY a.appeal_id;""",
+    ),
+    (
+        "OP-02",
+        "Phúc khảo đã hoàn tất, phê duyệt & bàn giao điểm mới sang QLĐT",
+        False,
+        """SELECT r.request_id, p.full_name AS student_name, c.course_code,
+       s.original_grade, a.regraded_score,
+       (SELECT COUNT(*) FROM core_approval ap WHERE ap.request_id = r.request_id AND ap.decision = 'approved') AS approvals,
+       uc.handoff_channel, uc.responded_at
+FROM fact_request r
+JOIN qc_grade_appeal a ON a.request_id = r.request_id
+JOIN ug_exam_score s ON s.score_id = a.score_id
+JOIN ug_class_section cs ON cs.section_id = s.section_id
+JOIN ug_course c ON c.course_id = cs.course_id
+JOIN core_person p ON p.person_id = r.person_id
+LEFT JOIN qc_unit_coordination uc ON uc.request_id = r.request_id
+WHERE r.type = 'grade_appeal' AND r.status = 'completed'
+ORDER BY r.request_id;""",
+    ),
+    (
+        "OP-03",
+        "Kho minh chứng kiểm định dùng chung N–N cho nhiều tiêu chí và CTĐT",
+        False,
+        """SELECT e.evidence_code, e.title, u.unit_code AS owner_unit,
+       COUNT(ec.criterion_id) AS criterion_count,
+       COUNT(DISTINCT pr.program_code) AS program_count,
+       GROUP_CONCAT(pr.program_code || ':' || cr.criterion_code, ' | ') AS mapped_criteria
+FROM qc_evidence e
+JOIN core_unit u ON u.unit_id = e.owner_unit_id
+LEFT JOIN qc_evidence_criterion ec ON ec.evidence_id = e.evidence_id
+LEFT JOIN qc_accreditation_criterion cr ON cr.criterion_id = ec.criterion_id
+LEFT JOIN ug_program pr ON pr.program_id = cr.program_id
+GROUP BY e.evidence_id, e.evidence_code, e.title, u.unit_code
+ORDER BY criterion_count DESC, e.evidence_code;""",
+    ),
+    (
+        "OP-04",
+        "Thống kê tỷ lệ phủ minh chứng theo từng CTĐT & bộ tiêu chuẩn",
+        False,
+        """SELECT pr.program_code, pr.program_name, cr.standard_name,
+       COUNT(DISTINCT cr.criterion_id) AS total_criteria,
+       COUNT(DISTINCT ec.criterion_id) AS covered_criteria,
+       ROUND(100.0 * COUNT(DISTINCT ec.criterion_id) / COUNT(DISTINCT cr.criterion_id), 1) AS coverage_pct
+FROM ug_program pr
+JOIN qc_accreditation_criterion cr ON cr.program_id = pr.program_id
+LEFT JOIN qc_evidence_criterion ec ON ec.criterion_id = cr.criterion_id
+GROUP BY pr.program_id, pr.program_code, pr.program_name, cr.standard_name
+ORDER BY coverage_pct ASC, pr.program_code;""",
+    ),
+    (
+        "OP-05",
+        "Xác minh văn bằng, chứng chỉ đối chiếu sổ gốc QLĐT",
+        False,
+        """SELECT v.verify_id, r.request_id, v.requester_org, v.submitted_serial,
+       v.verify_result, d.serial_no AS official_serial,
+       p.full_name AS graduate_name, pr.program_code, r.status
+FROM qc_diploma_verification v
+JOIN fact_request r ON r.request_id = v.request_id
+LEFT JOIN ug_diploma d ON d.diploma_id = v.diploma_id
+LEFT JOIN core_person p ON p.person_id = d.student_id
+LEFT JOIN ug_program pr ON pr.program_id = d.program_id
+ORDER BY v.verify_id;""",
+    ),
+    (
+        "OP-06",
+        "Tiếp nhận, phân công & theo dõi rà soát pháp lý quy chế, hợp đồng, MOU",
+        False,
+        """SELECT lr.review_id, r.request_id, u.unit_code AS source_unit,
+       lr.doc_type, lr.doc_title, lr.compliance_status,
+       st.full_name AS assignee_name, r.status
+FROM qc_legal_review lr
+JOIN fact_request r ON r.request_id = lr.request_id
+JOIN core_unit u ON u.unit_id = lr.source_unit_id
+LEFT JOIN core_person st ON st.person_id = r.assignee_id
+ORDER BY lr.review_id;""",
+    ),
+    (
+        "OP-07",
+        "Kết luận kiểm tra/kiểm soát nội bộ kèm mã văn bản Zamora",
+        False,
+        """SELECT ia.audit_id, r.request_id, u.unit_code AS target_unit, u.unit_name,
+       ia.audit_scope, ia.finding_level, ia.zamora_doc_no, ia.conclusion_text, r.status
+FROM qc_internal_audit ia
+JOIN fact_request r ON r.request_id = ia.request_id
+JOIN core_unit u ON u.unit_id = ia.target_unit_id
+ORDER BY ia.audit_id;""",
+    ),
+    (
+        "OP-08",
+        "Tổng hợp điều phối liên đơn vị toàn trường & số lần nhắc nhở quá hạn",
+        False,
+        """SELECT u.unit_code, u.unit_name,
+       COUNT(*) AS total_tasks,
+       SUM(CASE WHEN c.responded_at IS NULL AND c.due_date < '2026-12-26' THEN 1 ELSE 0 END) AS overdue_tasks,
+       SUM(c.reminder_count) AS total_reminders
+FROM qc_unit_coordination c
+JOIN core_unit u ON u.unit_id = c.target_unit_id
+GROUP BY u.unit_id, u.unit_code, u.unit_name
+ORDER BY overdue_tasks DESC, total_reminders DESC, u.unit_code;""",
+    ),
+    (
+        "Q-01",
+        "Đơn phúc khảo của em đang ở trạng thái nào, đã có điểm mới chưa?",
+        False,
+        """SELECT r.request_id, i.external_code AS mssv, p.full_name,
+       c.course_code, s.original_grade, a.regraded_score,
+       r.status, a.submitted_date
+FROM qc_grade_appeal a
+JOIN fact_request r ON r.request_id = a.request_id
+JOIN ug_exam_score s ON s.score_id = a.score_id
+JOIN ug_class_section cs ON cs.section_id = s.section_id
+JOIN ug_course c ON c.course_id = cs.course_id
+JOIN core_person p ON p.person_id = r.person_id
+LEFT JOIN core_identifier i ON i.person_id = p.person_id AND i.system_name = 'Edusoft'
+ORDER BY r.request_id;""",
+    ),
+    (
+        "Q-02",
+        "Hồ sơ xác minh văn bằng/chứng chỉ này có khớp sổ gốc không?",
+        False,
+        """SELECT v.request_id, v.requester_org, v.submitted_serial,
+       v.verify_result,
+       CASE WHEN d.diploma_id IS NOT NULL THEN 'Khớp sổ gốc' ELSE 'Không tìm thấy trên sổ gốc' END AS match_status,
+       d.grad_year, d.degree_type, r.status
+FROM qc_diploma_verification v
+JOIN fact_request r ON r.request_id = v.request_id
+LEFT JOIN ug_diploma d ON d.diploma_id = v.diploma_id
+ORDER BY v.request_id;""",
+    ),
+    (
+        "Q-03",
+        "Chương trình đào tạo nào còn thiếu minh chứng ở những tiêu chí nào?",
+        False,
+        """SELECT pr.program_code, pr.program_name, cr.standard_name,
+       cr.criterion_code, cr.description
+FROM qc_accreditation_criterion cr
+JOIN ug_program pr ON pr.program_id = cr.program_id
+LEFT JOIN qc_evidence_criterion ec ON ec.criterion_id = cr.criterion_id
+WHERE ec.evidence_id IS NULL
+ORDER BY pr.program_code, cr.criterion_code;""",
+    ),
+    (
+        "Q-04",
+        "Đề nghị rà soát quy chế/hợp đồng đang do ai phụ trách và hạn bổ sung là khi nào?",
+        False,
+        """SELECT r.request_id, lr.doc_type, lr.doc_title, lr.compliance_status,
+       st.full_name AS assignee_name, uc.due_date AS supplement_due_date, r.status
+FROM qc_legal_review lr
+JOIN fact_request r ON r.request_id = lr.request_id
+LEFT JOIN core_person st ON st.person_id = r.assignee_id
+LEFT JOIN qc_unit_coordination uc ON uc.request_id = r.request_id
+ORDER BY r.request_id;""",
+    ),
+    (
+        "Q-05",
+        "Những đơn vị nào đang trễ hạn phản hồi dữ liệu cần Phòng nhắc nhở ngay?",
+        False,
+        """SELECT coord_id, request_id, request_type, target_unit_code,
+       target_unit_name, task_summary, due_date, days_overdue,
+       reminder_count, handoff_channel
+FROM vw_overdue_coordination
+ORDER BY days_overdue DESC, reminder_count DESC, coord_id;""",
+    ),
+    (
+        "Q-06",
+        "Danh sách phản ánh/khiếu nại (Mảng 5), phân loại ẩn danh & hạn giải quyết",
+        True,
+        """SELECT cp.complaint_id, r.request_id, cp.category,
+       CASE WHEN cp.is_anonymous = 1 THEN 'Ẩn danh' ELSE p.full_name END AS complainant,
+       u.unit_code AS accused_unit, cp.summary, cp.resolution_due, r.status
+FROM qc_complaint cp
+JOIN fact_request r ON r.request_id = cp.request_id
+JOIN core_person p ON p.person_id = r.person_id
+LEFT JOIN core_unit u ON u.unit_id = cp.accused_unit_id
+ORDER BY cp.complaint_id;""",
+    ),
+]
+
+INDEX_HTML = r"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)</title>
+<style>
+  :root {
+    --navy: #0f2942;
+    --navy-2: #193c5e;
+    --crimson: #9e1b32;
+    --gold: #c59b27;
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --ink: #1b2430;
+    --muted: #5a6675;
+    --border: #d8e0ea;
+    --ok: #137333;
+    --ok-bg: #e6f4ea;
+    --err: #b31412;
+    --err-bg: #fce8e6;
+    --warn: #b06000;
+    --warn-bg: #fef7e0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  header {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-2) 100%);
+    color: #fff;
+    padding: 16px 24px;
+    border-bottom: 4px solid var(--crimson);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 1.25rem;
+    letter-spacing: -0.01em;
+  }
+  .brand p {
+    margin: 2px 0 0;
+    font-size: 0.85rem;
+    color: #d6e2ef;
+  }
+  .hdr-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: rgba(255,255,255,0.14);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+  .badge.ok { background: #186432; border-color: #34a853; }
+  .badge.warn { background: #7a4600; border-color: #fbbc04; }
+  button {
+    font-family: inherit;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 7px 13px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    transition: background .15s, border-color .15s, transform .05s;
+  }
+  button:hover { background: #eef3f8; border-color: #b7c5d6; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+  button.primary:hover { background: var(--navy-2); }
+  button.danger { background: var(--crimson); color: #fff; border-color: var(--crimson); }
+  button.danger:hover { background: #7f1427; }
+  button.success { background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.success:hover { background: #0e5826; }
+  button.sm { padding: 4px 9px; font-size: 0.78rem; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .tabs {
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tab-btn {
+    border: none;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    padding: 12px 16px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .tab-btn:hover { color: var(--navy); background: #f8fafc; }
+  .tab-btn.active { color: var(--crimson); border-bottom-color: var(--crimson); }
+  main {
+    max-width: 1320px;
+    margin: 20px auto;
+    padding: 0 20px 40px;
+  }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(15,41,66,0.05);
+    margin-bottom: 16px;
+  }
+  .card h2, .card h3 {
+    margin: 0 0 10px;
+    font-size: 1.02rem;
+    color: var(--navy);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kpi-val { font-size: 1.9rem; font-weight: 700; color: var(--navy); line-height: 1.1; }
+  .kpi-lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  input[type="text"], input[type="number"], input[type="date"], select {
+    font-family: inherit;
+    font-size: 0.88rem;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    overflow-x: auto;
+    margin: 8px 0 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .alert {
+    padding: 11px 14px;
+    border-radius: 8px;
+    margin: 10px 0;
+    font-size: 0.88rem;
+    border-left: 4px solid;
+  }
+  .alert.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  .alert.err { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+  .alert.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .tbl-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    margin-top: 6px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: #f1f5f9;
+    color: var(--navy);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  tr:hover td { background: #f8fafc; }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-family: var(--mono);
+  }
+  .pill.received { background: #e8f0fe; color: #1967d2; }
+  .pill.processing { background: #fef7e0; color: #b06000; }
+  .pill.need_info { background: #fce8e6; color: #c5221f; }
+  .pill.forwarded { background: #f3e8fd; color: #7627bb; }
+  .pill.completed { background: #e6f4ea; color: #137333; }
+  .pill.pass { background: var(--ok-bg); color: var(--ok); }
+  .pill.fail { background: var(--err-bg); color: var(--err); }
+  .q-layout {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 900px) { .q-layout { grid-template-columns: 1fr; } }
+  .q-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    margin-bottom: 6px;
+    border-radius: 7px;
+    background: #fff;
+    font-weight: 500;
+  }
+  .q-item.active { border-color: var(--crimson); background: #fdf2f4; color: var(--crimson); }
+  .q-item b { font-family: var(--mono); margin-right: 6px; }
+  .muted { color: var(--muted); font-size: 0.83rem; }
+  code { font-family: var(--mono); font-size: 0.84em; background: #eef2f6; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Phòng Quản lý chất lượng và Tuân thủ · FTU (TINE313)</h1>
+    <p>Hệ thống CSDL tập trung 3NF — Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ · Mở rộng Mảng 5</p>
+  </div>
+  <div class="hdr-actions">
+    <span class="badge" id="engineBadge">Đang kết nối...</span>
+    <span class="badge warn" id="migBadge">Chưa mở rộng Mảng 5</span>
+    <button class="danger sm" onclick="resetDb()">Reset Demo DB</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab-btn active" onclick="switchTab(0, this)">1. Tổng quan &amp; ERD 3NF</button>
+  <button class="tab-btn" onclick="switchTab(1, this)">2. Demo Phúc khảo (Live Workflow)</button>
+  <button class="tab-btn" onclick="switchTab(2, this)">3. 14 Truy vấn (OP-01..08 &amp; Q-01..06)</button>
+  <button class="tab-btn" onclick="switchTab(3, this)">4. Mở rộng Mảng 5 &amp; Auto-Test</button>
+</nav>
+
+<main>
+  <!-- TAB 1 -->
+  <section class="panel active" id="tab0">
+    <div class="grid-4" id="kpiGrid"></div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Phân bố hồ sơ theo 5 trạng thái chuẩn khảo sát</h3>
+        <div class="tbl-wrap"><table id="statusTbl"></table></div>
+      </div>
+      <div class="card">
+        <h3>Phân bố hồ sơ theo mảng nghiệp vụ</h3>
+        <div class="tbl-wrap"><table id="typeTbl"></table></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>
+        <span>Sơ đồ ERD chuẩn 3NF (đọc trực tiếp từ metadata CSDL)</span>
+        <button class="sm primary" onclick="copyErd()">Copy Mermaid ERD</button>
+      </h3>
+      <p class="muted">Dán mã Mermaid dưới đây vào <code>mermaid.live</code> để xuất SVG/PNG cho báo cáo 31/12.</p>
+      <pre id="erdBox">Đang tải sơ đồ ERD...</pre>
+    </div>
+  </section>
+
+  <!-- TAB 2 -->
+  <section class="panel" id="tab1">
+    <div class="card">
+      <h3>Bước 1 — Tra cứu mã sinh viên liên thông từ Edusoft (<code>core_identifier</code>)</h3>
+      <div class="row">
+        <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft (vd: 2311110001)">
+        <button class="primary" onclick="doLookup()">Tra cứu Edusoft</button>
+        <button onclick="document.getElementById('lookupCode').value='2311110001'; doLookup()">SV Demo 2311110001</button>
+        <button onclick="document.getElementById('lookupCode').value='2311110002'; doLookup()">SV 2311110002</button>
+        <span class="muted">Ngày tham chiếu demo: <b>2026-12-26</b> · Hạn phúc khảo: <b>5 ngày làm việc</b></span>
+      </div>
+      <div id="lookupMsg"></div>
+      <div id="lookupResult"></div>
+    </div>
+
+    <div class="card">
+      <h3>Bước 2 — Danh sách đơn phúc khảo &amp; Kiểm chứng Trigger phê duyệt</h3>
+      <p class="muted">Thử bấm <b>Thử đóng chưa duyệt</b> ở đơn <code>received</code> để xem Trigger chặn; hoặc <b>Chuyển Khoa</b> → <b>Phê duyệt &amp; Nhập điểm mới</b> để xem <code>qc_audit_log</code> tự động ghi nhận.</p>
+      <div id="appealMsg"></div>
+      <div class="tbl-wrap"><table id="appealsTbl"></table></div>
+    </div>
+
+    <div class="card">
+      <h3>Bước 3 — Nhật ký kiểm toán chỉnh sửa tự động (<code>qc_audit_log</code>)</h3>
+      <div class="tbl-wrap"><table id="auditTbl"></table></div>
+    </div>
+  </section>
+
+  <!-- TAB 3 -->
+  <section class="panel" id="tab2">
+    <div class="q-layout">
+      <div>
+        <div class="card">
+          <h3>Danh mục 14 truy vấn</h3>
+          <div id="queryList"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3 id="qTitle">Chọn một truy vấn ở cột bên trái</h3>
+          <p class="muted" id="qMeta"></p>
+          <pre id="qSql">-- SQL sẽ hiển thị tại đây</pre>
+        </div>
+        <div class="card">
+          <h3>Kết quả thực thi</h3>
+          <div id="qErr"></div>
+          <div class="tbl-wrap"><table id="qTbl"></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4 -->
+  <section class="panel" id="tab3">
+    <div class="grid-2">
+      <div class="card">
+        <h3>
+          <span>Mở rộng an toàn Mảng 5: Tiếp công dân &amp; Khiếu nại</span>
+          <button class="primary" id="migBtn" onclick="applyMigration()">Áp dụng Migration Mảng 5</button>
+        </h3>
+        <p class="muted">Chỉ thêm bảng mới <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> — <b>không đổi tên/xóa cột cũ</b> nên 13/13 truy vấn trước đó vẫn chạy nguyên vẹn.</p>
+        <div id="migMsg"></div>
+        <pre id="migSql">Đang tải nội dung migration...</pre>
+      </div>
+      <div class="card">
+        <h3>
+          <span>Bộ kiểm thử tự động toàn diện (32 Test Cases)</span>
+          <button class="success" onclick="runTests()">Chạy Auto-Test (32 ca)</button>
+        </h3>
+        <p class="muted">Kiểm tra: 4 ca Negative (CHECK, UNIQUE, Trigger 5 ngày làm việc, Trigger chặn đóng đơn chưa duyệt) + 13 truy vấn trước migration + Migration Mảng 5 + 14 truy vấn hồi quy sau migration.</p>
+        <div id="testSummary"></div>
+        <div class="tbl-wrap"><table id="testTbl"></table></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API = async (url, opts={}) => {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || data.detail || ('HTTP ' + res.status));
+    err.payload = data;
+    throw err;
+  }
+  return data;
+};
+
+function esc(v) {
+  if (v === null || v === undefined) return '<span class="muted">NULL</span>';
+  return String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function renderTable(el, rows, extraFormatter) {
+  if (!rows || !rows.length) {
+    el.innerHTML = '<tr><td class="muted">Không có dữ liệu.</td></tr>';
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  let html = '<thead><tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + (extraFormatter ? '<th>Thao tác</th>' : '') + '</tr></thead><tbody>';
+  for (const r of rows) {
+    html += '<tr>' + cols.map(c => {
+      const val = r[c];
+      if (c === 'status' && val) return '<td><span class="pill ' + esc(val) + '">' + esc(val) + '</span></td>';
+      return '<td>' + esc(val) + '</td>';
+    }).join('');
+    if (extraFormatter) html += '<td>' + extraFormatter(r) + '</td>';
+    html += '</tr>';
+  }
+  html += '</tbody>';
+  el.innerHTML = html;
+}
+
+function switchTab(idx, btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab' + idx).classList.add('active');
+  if (idx === 0) loadOverview();
+  if (idx === 1) { doLookup(); loadAppeals(); loadAudit(); }
+  if (idx === 2) loadQueriesList();
+  if (idx === 3) loadMigrationView();
+}
+
+async function loadHealth() {
+  const h = await API('/api/health');
+  document.getElementById('engineBadge').textContent = h.engine_label || h.engine;
+  const mb = document.getElementById('migBadge');
+  if (h.migrated) {
+    mb.textContent = 'Đã mở rộng Mảng 5 (21 bảng)';
+    mb.className = 'badge ok';
+  } else {
+    mb.textContent = 'Chưa mở rộng Mảng 5 (20 bảng)';
+    mb.className = 'badge warn';
+  }
+}
+
+async function loadOverview() {
+  await loadHealth();
+  const ov = await API('/api/overview');
+  const kpis = [
+    [ov.table_count, 'Tổng số bảng CSDL (3NF)'],
+    [ov.request_count, 'Tổng hồ sơ trung tâm (fact_request)'],
+    [ov.overdue_count, 'Nhiệm vụ phối hợp đang trễ hạn'],
+    [ov.evidence_count, 'Minh chứng kiểm định dùng chung'],
+  ];
+  document.getElementById('kpiGrid').innerHTML = kpis.map(k =>
+    `<div class="card"><div class="kpi-val">${esc(k[0])}</div><div class="kpi-lbl">${esc(k[1])}</div></div>`
+  ).join('');
+  renderTable(document.getElementById('statusTbl'), ov.by_status);
+  renderTable(document.getElementById('typeTbl'), ov.by_type);
+  const erd = await API('/api/erd');
+  document.getElementById('erdBox').textContent = erd.mermaid;
+}
+
+function copyErd() {
+  navigator.clipboard.writeText(document.getElementById('erdBox').textContent);
+  alert('Đã sao chép mã Mermaid ERD vào clipboard!');
+}
+
+async function doLookup() {
+  const code = document.getElementById('lookupCode').value.trim();
+  const box = document.getElementById('lookupResult');
+  const msg = document.getElementById('lookupMsg');
+  msg.innerHTML = '';
+  if (!code) return;
+  try {
+    const d = await API('/api/lookup?code=' + encodeURIComponent(code));
+    let html = `<div class="alert ok">Tìm thấy <b>${esc(d.person.full_name)}</b> (${esc(d.person.email)}) · Vai trò: <code>${esc(d.person.person_role)}</code></div>`;
+    html += `<p class="muted"><b>Mã định danh liên thông:</b> ` + d.identifiers.map(i => `<code>${esc(i.system_name)}: ${esc(i.external_code)}</code>`).join(' · ') + `</p>`;
+    if (d.scores.length) {
+      html += `<div class="tbl-wrap"><table><thead><tr><th>score_id</th><th>Học phần</th><th>Kỳ</th><th>Điểm gốc</th><th>Công bố</th><th>Tình trạng hạn 5 ngày làm việc</th><th>Nộp đơn ngày 2026-12-26</th></tr></thead><tbody>`;
+      for (const s of d.scores) {
+        const badge = s.already_appealed ? '<span class="pill forwarded">Đã có đơn</span>' : (s.eligible ? '<span class="pill completed">Còn hạn</span>' : '<span class="pill need_info">Quá hạn 5 ngày LV</span>');
+        const btn = s.already_appealed
+          ? '<span class="muted">Đã nộp</span>'
+          : `<button class="sm ${s.eligible ? 'success' : 'danger'}" onclick="submitAppeal(${s.score_id})">${s.eligible ? 'Nộp phúc khảo' : 'Thử nộp quá hạn (Test Trigger)'}</button>`;
+        html += `<tr><td>${s.score_id}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td>${esc(s.term)}</td><td><b>${esc(s.original_grade)}</b></td><td>${esc(s.published_at)}</td><td>${badge}</td><td>${btn}</td></tr>`;
+      }
+      html += `</tbody></table></div>`;
+    }
+    box.innerHTML = html;
+  } catch (e) {
+    box.innerHTML = '';
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function submitAppeal(scoreId) {
+  const msg = document.getElementById('lookupMsg');
+  try {
+    const res = await API('/api/appeals', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        score_id: scoreId,
+        reason: 'Đề nghị rà soát lại điểm bài thi kết thúc học phần',
+        submitted_date: '2026-12-26'
+      })
+    });
+    msg.innerHTML = `<div class="alert ok">Nộp đơn thành công! request_id = <b>${res.request_id}</b>, appeal_id = <b>${res.appeal_id}</b></div>`;
+    await doLookup();
+    await loadAppeals();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err"><b>Bị CSDL chặn đúng nghiệp vụ:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre>${esc(e.payload.sql)}</pre>` : ''}</div>`;
+  }
+}
+
+async function loadAppeals() {
+  const d = await API('/api/appeals');
+  renderTable(document.getElementById('appealsTbl'), d.rows, r => {
+    if (r.status === 'completed') return '<span class="muted">Đã hoàn tất</span>';
+    return `
+      <div class="row">
+        <button class="sm" onclick="forwardReq(${r.request_id})">Chuyển Khoa</button>
+        <button class="sm danger" onclick="tryComplete(${r.request_id})">Thử đóng chưa duyệt</button>
+        <input type="number" step="0.25" min="0" max="10" value="8.0" id="sc_${r.request_id}" style="width:74px;padding:3px 6px">
+        <button class="sm success" onclick="approveReq(${r.request_id})">Phê duyệt &amp; Đổi điểm</button>
+      </div>`;
+  });
+}
+
+async function forwardReq(rid) {
+  const msg = document.getElementById('appealMsg');
+  try {
+    const d = await API(`/api/requests/${rid}/forward`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function tryComplete(rid) {
+  const msg = document.getElementById('appealMsg');
+  try {
+    const d = await API(`/api/requests/${rid}/complete`, { method: 'POST' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err"><b>Trigger chặn đóng đơn chưa duyệt:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre>${esc(e.payload.sql)}</pre>` : ''}</div>`;
+  }
+}
+
+async function approveReq(rid) {
+  const msg = document.getElementById('appealMsg');
+  const val = parseFloat(document.getElementById('sc_' + rid).value);
+  try {
+    const d = await API(`/api/requests/${rid}/approve`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ regraded_score: val, comment: 'Khoa đã chấm lại & Phòng QLCL&TT phê duyệt' })
+    });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadAppeals(); await loadAudit();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadAudit() {
+  const d = await API('/api/audit');
+  renderTable(document.getElementById('auditTbl'), d.rows);
+}
+
+let activeQueryCode = null;
+async function loadQueriesList() {
+  const d = await API('/api/queries');
+  const box = document.getElementById('queryList');
+  box.innerHTML = d.queries.map(q => `
+    <button class="q-item ${q.code === activeQueryCode ? 'active' : ''}" ${q.locked ? 'disabled' : ''} onclick="runQuery('${q.code}', this)">
+      <b>${esc(q.code)}</b> ${esc(q.title)} ${q.locked ? '<span class="pill need_info">Cần Migration</span>' : ''}
+    </button>
+  `).join('');
+  if (!activeQueryCode && d.queries.length) {
+    const first = box.querySelector('.q-item:not([disabled])');
+    if (first) first.click();
+  }
+}
+
+async function runQuery(code, btn) {
+  activeQueryCode = code;
+  document.querySelectorAll('.q-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  document.getElementById('qErr').innerHTML = '';
+  try {
+    const d = await API('/api/queries/' + encodeURIComponent(code));
+    document.getElementById('qTitle').textContent = `${d.code} — ${d.title}`;
+    document.getElementById('qMeta').textContent = `Số dòng trả về: ${d.row_count} · Thời gian thực thi: ${d.elapsed_ms} ms`;
+    document.getElementById('qSql').textContent = d.sql;
+    renderTable(document.getElementById('qTbl'), d.rows);
+  } catch (e) {
+    document.getElementById('qErr').innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+    document.getElementById('qTbl').innerHTML = '';
+  }
+}
+
+async function loadMigrationView() {
+  await loadHealth();
+  const d = await API('/api/migration');
+  document.getElementById('migSql').textContent = d.sql;
+  const btn = document.getElementById('migBtn');
+  btn.disabled = !!d.migrated;
+  btn.textContent = d.migrated ? 'Đã áp dụng Mảng 5' : 'Áp dụng Migration Mảng 5';
+}
+
+async function applyMigration() {
+  const msg = document.getElementById('migMsg');
+  try {
+    const d = await API('/api/migrate', { method: 'POST' });
+    msg.innerHTML = `<div class="alert ok">${esc(d.message)}</div>`;
+    await loadMigrationView();
+    await loadOverview();
+  } catch (e) {
+    msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function runTests() {
+  const sum = document.getElementById('testSummary');
+  sum.innerHTML = '<div class="alert warn">Đang chạy 32 ca kiểm thử trong DB/schema sandbox tách biệt...</div>';
+  try {
+    const d = await API('/api/tests', { method: 'POST' });
+    sum.innerHTML = `<div class="alert ${d.passed === d.total ? 'ok' : 'err'}"><b>Kết quả: ${d.passed}/${d.total} PASS</b> (${d.elapsed_ms} ms)</div>`;
+    renderTable(document.getElementById('testTbl'), d.cases.map(c => ({
+      nhóm: c.group,
+      tên_kiểm_thử: c.name,
+      trạng_thái: c.ok ? 'PASS' : 'FAIL',
+      chi_tiết: c.detail
+    })));
+  } catch (e) {
+    sum.innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function resetDb() {
+  if (!confirm('Đưa CSDL demo về trạng thái ban đầu trước migration?')) return;
+  await API('/api/reset', { method: 'POST' });
+  activeQueryCode = null;
+  document.getElementById('lookupMsg').innerHTML = '';
+  document.getElementById('appealMsg').innerHTML = '';
+  document.getElementById('migMsg').innerHTML = '';
+  await loadOverview();
+  await doLookup();
+  await loadAppeals();
+  await loadAudit();
+  await loadMigrationView();
+  alert('Đã reset CSDL demo về trạng thái sạch ban đầu!');
+}
+
+loadOverview();
+</script>
+</body>
+</html>
+"""
+
+
+def get_conn(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def init_db(db_path: Path, reset: bool = False) -> None:
+    if reset and db_path.exists():
+        db_path.unlink()
+    if db_path.exists() and db_path.stat().st_size > 0:
+        return
+    conn = get_conn(db_path)
+    try:
+        conn.executescript(SQL_CORE)
+        conn.executescript(SQL_EXTERNAL)
+        conn.executescript(SQL_QC)
+        conn.executescript(SQL_TRIGGERS_VIEWS)
+        conn.executescript(SQL_SEED)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def is_migrated(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='qc_complaint'"
+    ).fetchone()
+    return row is not None
+
+
+def apply_sqlite_migration(conn: sqlite3.Connection) -> None:
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(qc_unit_coordination)").fetchall()]
+    if "is_confidential" not in cols:
+        conn.execute("ALTER TABLE qc_unit_coordination ADD COLUMN is_confidential INTEGER NULL;")
+    conn.executescript(SQL_MIGRATION_001)
+    conn.commit()
+
+
+def add_working_days(start: dt.date, days: int) -> dt.date:
+    cur = start
+    added = 0
+    while added < days:
+        cur += dt.timedelta(days=1)
+        if cur.weekday() < 5:
+            added += 1
+    return cur
+
+
+def generate_mermaid_erd(conn: sqlite3.Connection) -> str:
+    tables = [
+        r["name"]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+    ]
+    lines = ["erDiagram"]
+    rels = []
+    for tbl in tables:
+        lines.append(f"    {tbl} {{")
+        fks = conn.execute(f"PRAGMA foreign_key_list({tbl})").fetchall()
+        fk_cols = {fk["from"] for fk in fks}
+        for col in conn.execute(f"PRAGMA table_info({tbl})").fetchall():
+            ctype = (col["type"] or "TEXT").upper()
+            cname = col["name"]
+            tags = []
+            if col["pk"]:
+                tags.append("PK")
+            if cname in fk_cols:
+                tags.append("FK")
+            tag_str = f' "{",".join(tags)}"' if tags else ""
+            lines.append(f"        {ctype} {cname}{tag_str}")
+        lines.append("    }")
+        for fk in fks:
+            rels.append(f'    {fk["table"]} ||--o{{ {tbl} : "{fk["from"]}"')
+    lines.extend(sorted(set(rels)))
+    return "\n".join(lines)
+
+
+def run_test_suite() -> dict:
+    t0 = time.perf_counter()
+    cases = []
+
+    def rec(group: str, name: str, ok: bool, detail: str):
+        cases.append({"group": group, "name": name, "ok": ok, "detail": detail})
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_db = Path(td) / "test_sandbox.db"
+        init_db(tmp_db, reset=True)
+        conn = get_conn(tmp_db)
+        try:
+            # 1. 4 Negative Tests
+            neg = [
+                (
+                    "Negative Tests",
+                    "CHECK điểm thi trong khoảng 0..10 (thử 11.5)",
+                    lambda: conn.execute(
+                        "INSERT INTO ug_exam_score(student_id, section_id, exam_kind, original_grade, published_at) VALUES (1, 3, 'final_exam', 11.5, '2026-12-23')"
+                    ),
+                ),
+                (
+                    "Negative Tests",
+                    "UNIQUE mã Edusoft (trùng 2311110001)",
+                    lambda: conn.execute(
+                        "INSERT INTO core_identifier(person_id, system_name, external_code) VALUES (2, 'Edusoft', '2311110001')"
+                    ),
+                ),
+                (
+                    "Negative Tests",
+                    "Trigger quá hạn 5 ngày làm việc (2026-12-01 -> 2026-12-26)",
+                    lambda: (
+                        conn.execute(
+                            "INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (901, 1, 1, 8, '20261', 'grade_appeal', 'received')"
+                        ),
+                        conn.execute(
+                            "INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (901, 2, 'Quá hạn test', '2026-12-26')"
+                        ),
+                    ),
+                ),
+                (
+                    "Negative Tests",
+                    "Trigger chặn đóng đơn chưa có phê duyệt (request_id=3)",
+                    lambda: conn.execute(
+                        "UPDATE fact_request SET status = 'completed' WHERE request_id = 3"
+                    ),
+                ),
+            ]
+            for grp, label, fn in neg:
+                try:
+                    fn()
+                    conn.rollback()
+                    rec(grp, label, False, "Không chặn được thao tác vi phạm!")
+                except sqlite3.IntegrityError as e:
+                    conn.rollback()
+                    rec(grp, label, True, str(e))
+
+            # 2. 13 Core Queries Pre-Migration
+            for code, title, req_mig, sql in QUERIES:
+                if req_mig:
+                    continue
+                rows = conn.execute(sql).fetchall()
+                rec("Pre-Migration (13)", f"{code} — {title}", len(rows) > 0, f"{len(rows)} dòng")
+
+            # 3. Safe Migration (Mảng 5)
+            try:
+                apply_sqlite_migration(conn)
+                has_tbl = is_migrated(conn)
+                cols = [r["name"] for r in conn.execute("PRAGMA table_info(qc_unit_coordination)").fetchall()]
+                ok = has_tbl and ("is_confidential" in cols)
+                rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", ok, "Đã thêm qc_complaint + is_confidential (NULL)")
+            except Exception as e:
+                rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", False, str(e))
+
+            # 4. 14 Queries Post-Migration (13 Regression + Q-06)
+            for code, title, _, sql in QUERIES:
+                rows = conn.execute(sql).fetchall()
+                rec("Post-Migration (14)", f"{code} — {title}", len(rows) > 0, f"{len(rows)} dòng")
+        finally:
+            conn.close()
+
+    passed = sum(1 for c in cases if c["ok"])
+    return {
+        "passed": passed,
+        "total": len(cases),
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+        "cases": cases,
+    }
+
+
+def export_sqlite_ddl(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mig_dir = out_dir / "migrations"
+    mig_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "01_core.sql").write_text("PRAGMA foreign_keys = ON;\n" + SQL_CORE.strip() + "\n", encoding="utf-8")
+    (out_dir / "02_external.sql").write_text(SQL_EXTERNAL.strip() + "\n", encoding="utf-8")
+    (out_dir / "03_qc_schema.sql").write_text(SQL_QC.strip() + "\n", encoding="utf-8")
+    (out_dir / "04_triggers_views.sql").write_text(SQL_TRIGGERS_VIEWS.strip() + "\n", encoding="utf-8")
+    (out_dir / "05_seed.sql").write_text(SQL_SEED.strip() + "\n", encoding="utf-8")
+
+    q_lines = []
+    for code, title, req_mig, sql in QUERIES:
+        tag = "POST" if req_mig else "PRE"
+        q_lines.append(f"-- === QUERY: {code} | {title} | {tag} ===\n{sql.strip()}\n")
+    (out_dir / "06_queries.sql").write_text("\n".join(q_lines), encoding="utf-8")
+
+    mig_full = (
+        "-- Safe extension Mảng 5 (SQLite)\n"
+        "-- Lưu ý: SQLite kiểm tra tồn tại cột is_confidential trước khi ALTER TABLE\n"
+        "ALTER TABLE qc_unit_coordination ADD COLUMN is_confidential INTEGER NULL;\n\n"
+        + SQL_MIGRATION_001.strip()
+        + "\n"
+    )
+    (mig_dir / "migration_001_complaints.sql").write_text(mig_full, encoding="utf-8")
+
+
+def rows_to_dicts(rows) -> list:
+    return [dict(r) for r in rows]
+
+
+def make_handler(db_path: Path):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def _send_json(self, code: int, payload: dict):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_html(self, html: str):
+            raw = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            if length <= 0:
+                return {}
+            body = self.rfile.read(length).decode("utf-8")
+            return json.loads(body) if body.strip() else {}
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/":
+                return self._send_html(INDEX_HTML)
+
+            with DB_LOCK:
+                conn = get_conn(db_path)
+                try:
+                    if path == "/api/health":
+                        return self._send_json(
+                            200,
+                            {
+                                "status": "ok",
+                                "engine": "sqlite",
+                                "engine_label": f"SQLite {sqlite3.sqlite_version} · Local 1-File",
+                                "migrated": is_migrated(conn),
+                            },
+                        )
+
+                    if path == "/api/overview":
+                        tbl_cnt = conn.execute(
+                            "SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                        ).fetchone()["c"]
+                        req_cnt = conn.execute("SELECT COUNT(*) AS c FROM fact_request").fetchone()["c"]
+                        ov_cnt = conn.execute("SELECT COUNT(*) AS c FROM vw_overdue_coordination").fetchone()["c"]
+                        ev_cnt = conn.execute("SELECT COUNT(*) AS c FROM qc_evidence").fetchone()["c"]
+                        by_status = rows_to_dicts(
+                            conn.execute("SELECT status, COUNT(*) AS count FROM fact_request GROUP BY status ORDER BY count DESC").fetchall()
+                        )
+                        by_type = rows_to_dicts(
+                            conn.execute("SELECT type, COUNT(*) AS count FROM fact_request GROUP BY type ORDER BY count DESC").fetchall()
+                        )
+                        return self._send_json(
+                            200,
+                            {
+                                "table_count": tbl_cnt,
+                                "request_count": req_cnt,
+                                "overdue_count": ov_cnt,
+                                "evidence_count": ev_cnt,
+                                "by_status": by_status,
+                                "by_type": by_type,
+                            },
+                        )
+
+                    if path == "/api/erd":
+                        return self._send_json(200, {"mermaid": generate_mermaid_erd(conn)})
+
+                    if path == "/api/lookup":
+                        code = (qs.get("code", [""])[0]).strip()
+                        person = conn.execute(
+                            """SELECT p.* FROM core_person p
+                               JOIN core_identifier i ON i.person_id = p.person_id
+                               WHERE i.external_code = ? LIMIT 1""",
+                            (code,),
+                        ).fetchone()
+                        if not person:
+                            return self._send_json(404, {"error": f"Không tìm thấy mã '{code}' trong core_identifier."})
+                        idents = rows_to_dicts(
+                            conn.execute(
+                                "SELECT system_name, external_code FROM core_identifier WHERE person_id = ? ORDER BY system_name",
+                                (person["person_id"],),
+                            ).fetchall()
+                        )
+                        scores_raw = conn.execute(
+                            """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
+                                      s.original_grade, s.published_at,
+                                      EXISTS(SELECT 1 FROM qc_grade_appeal a WHERE a.score_id = s.score_id) AS already_appealed
+                               FROM ug_exam_score s
+                               JOIN ug_class_section cs ON cs.section_id = s.section_id
+                               JOIN ug_course c ON c.course_id = cs.course_id
+                               WHERE s.student_id = ?
+                               ORDER BY s.published_at DESC""",
+                            (person["person_id"],),
+                        ).fetchall()
+                        ref_dt = dt.date.fromisoformat(REFERENCE_DATE)
+                        scores = []
+                        for r in scores_raw:
+                            d = dict(r)
+                            pub = dt.date.fromisoformat(d["published_at"])
+                            deadline = add_working_days(pub, 5)
+                            d["eligible"] = ref_dt <= deadline
+                            d["deadline"] = deadline.isoformat()
+                            d["already_appealed"] = bool(d["already_appealed"])
+                            scores.append(d)
+                        return self._send_json(
+                            200,
+                            {"person": dict(person), "identifiers": idents, "scores": scores},
+                        )
+
+                    if path == "/api/appeals":
+                        rows = rows_to_dicts(
+                            conn.execute(
+                                """SELECT a.appeal_id, r.request_id, i.external_code AS mssv, p.full_name,
+                                          c.course_code, s.original_grade, a.regraded_score,
+                                          s.published_at, a.submitted_date, r.status
+                                   FROM qc_grade_appeal a
+                                   JOIN fact_request r ON r.request_id = a.request_id
+                                   JOIN ug_exam_score s ON s.score_id = a.score_id
+                                   JOIN ug_class_section cs ON cs.section_id = s.section_id
+                                   JOIN ug_course c ON c.course_id = cs.course_id
+                                   JOIN core_person p ON p.person_id = r.person_id
+                                   LEFT JOIN core_identifier i ON i.person_id = p.person_id AND i.system_name = 'Edusoft'
+                                   ORDER BY r.request_id DESC"""
+                            ).fetchall()
+                        )
+                        return self._send_json(200, {"rows": rows})
+
+                    if path == "/api/audit":
+                        rows = rows_to_dicts(
+                            conn.execute(
+                                """SELECT l.log_id, l.table_name, l.record_id, l.action,
+                                          l.old_value, l.new_value, p.full_name AS changed_by_name, l.changed_at
+                                   FROM qc_audit_log l
+                                   LEFT JOIN core_person p ON p.person_id = l.changed_by
+                                   ORDER BY l.log_id DESC"""
+                            ).fetchall()
+                        )
+                        return self._send_json(200, {"rows": rows})
+
+                    if path == "/api/queries":
+                        mig = is_migrated(conn)
+                        items = [
+                            {"code": c, "title": t, "requires_migration": req_m, "locked": (req_m and not mig)}
+                            for c, t, req_m, _ in QUERIES
+                        ]
+                        return self._send_json(200, {"queries": items, "migrated": mig})
+
+                    if path.startswith("/api/queries/"):
+                        code = urllib.parse.unquote(path.split("/api/queries/", 1)[1])
+                        match = next((q for q in QUERIES if q[0] == code), None)
+                        if not match:
+                            return self._send_json(404, {"error": f"Không có truy vấn {code}"})
+                        _, title, req_mig, sql = match
+                        if req_mig and not is_migrated(conn):
+                            return self._send_json(400, {"error": f"Truy vấn {code} yêu cầu chạy Migration Mảng 5 trước."})
+                        t1 = time.perf_counter()
+                        rows = rows_to_dicts(conn.execute(sql).fetchall())
+                        ms = round((time.perf_counter() - t1) * 1000, 2)
+                        return self._send_json(
+                            200,
+                            {"code": code, "title": title, "sql": sql, "row_count": len(rows), "elapsed_ms": ms, "rows": rows},
+                        )
+
+                    if path == "/api/migration":
+                        return self._send_json(200, {"migrated": is_migrated(conn), "sql": SQL_MIGRATION_001.strip()})
+
+                    return self._send_json(404, {"error": "Endpoint không tồn tại"})
+                finally:
+                    conn.close()
+
+        def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            data = self._read_json()
+
+            if path == "/api/tests":
+                return self._send_json(200, run_test_suite())
+
+            with DB_LOCK:
+                if path == "/api/reset":
+                    init_db(db_path, reset=True)
+                    return self._send_json(200, {"message": "Đã reset CSDL SQLite demo về trạng thái sạch ban đầu."})
+
+                conn = get_conn(db_path)
+                try:
+                    if path == "/api/appeals":
+                        score_id = int(data.get("score_id", 0))
+                        reason = str(data.get("reason", "Đề nghị phúc khảo điểm thi")).strip()
+                        sub_date = str(data.get("submitted_date", REFERENCE_DATE)).strip()
+                        sc = conn.execute(
+                            """SELECT s.student_id, cs.term FROM ug_exam_score s
+                               JOIN ug_class_section cs ON cs.section_id = s.section_id
+                               WHERE s.score_id = ?""",
+                            (score_id,),
+                        ).fetchone()
+                        if not sc:
+                            return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"})
+                        sql_preview = (
+                            f"INSERT INTO fact_request(...) VALUES ({sc['student_id']}, 1, 8, '{sc['term']}', 'grade_appeal', 'received');\n"
+                            f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (last_insert_rowid(), {score_id}, ..., '{sub_date}');"
+                        )
+                        try:
+                            cur = conn.execute(
+                                "INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status) VALUES (?, 1, 8, ?, 'grade_appeal', 'received')",
+                                (sc["student_id"], sc["term"]),
+                            )
+                            rid = cur.lastrowid
+                            cur2 = conn.execute(
+                                "INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (?, ?, ?, ?)",
+                                (rid, score_id, reason, sub_date),
+                            )
+                            conn.commit()
+                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid})
+                        except sqlite3.IntegrityError as e:
+                            conn.rollback()
+                            return self._send_json(400, {"error": str(e), "sql": sql_preview})
+
+                    if path.startswith("/api/requests/") and path.endswith("/forward"):
+                        rid = int(path.split("/")[3])
+                        ap = conn.execute(
+                            """SELECT c.faculty_id, cs.lecturer_id FROM qc_grade_appeal a
+                               JOIN ug_exam_score s ON s.score_id = a.score_id
+                               JOIN ug_class_section cs ON cs.section_id = s.section_id
+                               JOIN ug_course c ON c.course_id = cs.course_id
+                               WHERE a.request_id = ?""",
+                            (rid,),
+                        ).fetchone()
+                        target_unit = ap["faculty_id"] if ap else 5
+                        conn.execute("UPDATE fact_request SET status = 'forwarded' WHERE request_id = ?", (rid,))
+                        conn.execute(
+                            """INSERT INTO qc_unit_coordination(request_id, target_unit_id, task_summary, due_date, reminder_count, handoff_channel)
+                               VALUES (?, ?, 'Hội đồng Khoa chấm lại bài thi phúc khảo', '2026-12-30', 0, 'Zamora')""",
+                            (rid, target_unit),
+                        )
+                        conn.commit()
+                        return self._send_json(200, {"message": f"Đã chuyển hồ sơ #{rid} sang Khoa (unit_id={target_unit}) qua Zamora."})
+
+                    if path.startswith("/api/requests/") and path.endswith("/complete"):
+                        rid = int(path.split("/")[3])
+                        sql_preview = f"UPDATE fact_request SET status = 'completed', closed_at = datetime('now') WHERE request_id = {rid};"
+                        try:
+                            conn.execute("UPDATE fact_request SET status = 'completed', closed_at = datetime('now') WHERE request_id = ?", (rid,))
+                            conn.commit()
+                            return self._send_json(200, {"message": f"Đã hoàn tất hồ sơ #{rid}."})
+                        except sqlite3.IntegrityError as e:
+                            conn.rollback()
+                            return self._send_json(400, {"error": str(e), "sql": sql_preview})
+
+                    if path.startswith("/api/requests/") and path.endswith("/approve"):
+                        rid = int(path.split("/")[3])
+                        regraded = data.get("regraded_score")
+                        comment = str(data.get("comment", "Đã phê duyệt điểm phúc khảo")).strip()
+                        try:
+                            if regraded is not None:
+                                conn.execute(
+                                    "UPDATE qc_grade_appeal SET regraded_score = ?, reviewer_id = 5 WHERE request_id = ?",
+                                    (float(regraded), rid),
+                                )
+                            conn.execute(
+                                "INSERT INTO core_approval(request_id, unit_id, approver_id, decision, comment) VALUES (?, 1, 9, 'approved', ?)",
+                                (rid, comment),
+                            )
+                            conn.execute(
+                                "UPDATE fact_request SET status = 'completed', closed_at = datetime('now') WHERE request_id = ?",
+                                (rid,),
+                            )
+                            conn.commit()
+                            return self._send_json(200, {"message": f"Đã phê duyệt, cập nhật điểm ({regraded}) và hoàn tất hồ sơ #{rid}."})
+                        except sqlite3.IntegrityError as e:
+                            conn.rollback()
+                            return self._send_json(400, {"error": str(e)})
+
+                    if path == "/api/migrate":
+                        apply_sqlite_migration(conn)
+                        return self._send_json(200, {"message": "Đã áp dụng thành công migration_001_complaints.sql (Mảng 5)."})
+
+                    return self._send_json(404, {"error": "Endpoint không tồn tại"})
+                finally:
+                    conn.close()
+
+    return Handler
+
+
+class ReusableThreadingTCPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="FTU Phòng Quản lý chất lượng và Tuân thủ (TINE313) — Local 1-File SQLite App")
+    parser.add_argument("--host", default="127.0.0.1", help="Host lắng nghe (mặc định 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8313, help="Cổng web (mặc định 8313)")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="Đường dẫn file SQLite .db")
+    parser.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt")
+    parser.add_argument("--test", action="store_true", help="Chạy 32 ca kiểm thử tự động và thoát")
+    parser.add_argument("--erd", action="store_true", help="Xuất mã Mermaid ERD từ SQLite thật và thoát")
+    parser.add_argument("--reset", action="store_true", help="Reset file SQLite demo về trạng thái ban đầu")
+    parser.add_argument("--export-ddl", help="Xuất các file SQLite .sql tách rời ra thư mục chỉ định")
+    args = parser.parse_args()
+
+    db_path = Path(args.db)
+
+    if args.export_ddl:
+        export_sqlite_ddl(Path(args.export_ddl))
+        print(f"Đã xuất toàn bộ SQLite DDL + Queries + Migration ra: {args.export_ddl}")
+        return
+
+    if args.test:
+        res = run_test_suite()
+        for c in res["cases"]:
+            mark = "PASS" if c["ok"] else "FAIL"
+            print(f"[{mark}] ({c['group']}) {c['name']} -> {c['detail']}")
+        print(f"\nTỔNG KẾT: {res['passed']}/{res['total']} PASS ({res['elapsed_ms']} ms)")
+        sys.exit(0 if res["passed"] == res["total"] else 1)
+
+    init_db(db_path, reset=args.reset)
+
+    if args.erd:
+        conn = get_conn(db_path)
+        try:
+            print(generate_mermaid_erd(conn))
+        finally:
+            conn.close()
+        return
+
+    if args.reset:
+        print(f"Đã reset sạch CSDL tại {db_path}")
+        return
+
+    url = f"http://{args.host}:{args.port}"
+    print(f"FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)")
+    print(f"SQLite DB : {db_path}")
+    print(f"Web Demo  : {url}")
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
+    server = ReusableThreadingTCPServer((args.host, args.port), make_handler(db_path))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nĐã dừng server.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
