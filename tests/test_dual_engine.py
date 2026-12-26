@@ -392,7 +392,8 @@ def test_init_secrets_script_and_permissions(tmp_path):
 def test_npmplus_configs_valid():
     proxy_conf = (PG_DIR / "deploy" / "npmplus" / "proxy-host-custom.conf").read_text(encoding="utf-8")
     top_conf = (PG_DIR / "deploy" / "npmplus" / "http_top.conf.snippet").read_text(encoding="utf-8")
-    assert "$forward_scheme://$server:$port" in proxy_conf
+    assert "$forward_scheme" not in proxy_conf
+    assert "proxy_pass http://127.0.0.1:8313;" in proxy_conf
     assert "more_clear_headers" in proxy_conf
     assert "client_max_body_size 64k;" in proxy_conf
     assert not re.search(r"^\s*limit_req_zone\b", proxy_conf, re.MULTILINE)

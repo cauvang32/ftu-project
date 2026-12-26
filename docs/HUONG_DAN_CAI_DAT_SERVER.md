@@ -112,7 +112,7 @@ Cả `db`, `redis` và `web` phải hiển thị **`Up (healthy)`** (`redis` ch�
 Mở **Proxy Host → Edit → Advanced → Custom Nginx Configuration**, dán toàn bộ nội dung tệp [`deploy/npmplus/proxy-host-custom.conf`](../server-postgres/deploy/npmplus/proxy-host-custom.conf).
 
 Cấu hình này thực hiện ngay tại tầng Nginx/OpenResty:
-- Dùng đúng biến nội bộ NPMplus (`$forward_scheme://$server:$port`) trong ngữ cảnh `server { ... }`.
+- Trỏ `proxy_pass http://127.0.0.1:8313;` (hoặc `http://ftu-qc-web:8313;` nếu dùng bridge mode `docker-compose.npmplus.yml`) vì **NPMplus (ZoeyVid)** dùng `upstream` riêng và không định nghĩa biến `$forward_scheme`/`$server`/`$port` của NPM gốc.
 - Ép giới hạn body `client_max_body_size 64k;` và timeout ngắn chống slowloris.
 - Xóa header lộ phiên bản (`more_clear_headers 'Server' 'X-Powered-By';`).
 - Chặn HTTP method lạ (`405`).
