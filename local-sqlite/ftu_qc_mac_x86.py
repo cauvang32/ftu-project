@@ -10,6 +10,13 @@ Chức năng:
   - Chế độ --test chạy 32 ca kiểm thử tự động trong DB tạm độc lập.
   - Chế độ --erd xuất sơ đồ Mermaid erDiagram đọc trực tiếp từ SQLite metadata.
   - Chế độ --export-ddl <dir> xuất trọn bộ file SQLite .sql phục vụ nộp báo cáo.
+
+ISO/IEC 27001:2022 & ISO/IEC 25010:2023 Security & Quality Hardening:
+  - Security headers (CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff,
+    Referrer-Policy, Permissions-Policy, COOP, CORP, no-store on /api/*, X-Request-ID).
+  - Server version banner suppressed (Server: FTU-QC).
+  - 64 KB request body limit (HTTP 413), strict JSON & regex/range input validation,
+    SQLite WAL + busy_timeout, and sanitized 500 responses with request_id.
 """
 
 import argparse
@@ -17,6 +24,7 @@ import datetime as dt
 import http.server
 import json
 import os
+import re
 import socketserver
 import sqlite3
 import sys
@@ -24,10 +32,15 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 import webbrowser
 from pathlib import Path
 
 REFERENCE_DATE = "2026-12-26"
+MAX_BODY_BYTES = 65536
+LOOKUP_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+QUERY_CODE_RE = re.compile(r"^(OP|Q)-\d{2}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 DB_LOCK = threading.Lock()
 DEFAULT_DB = Path(__file__).resolve().with_name("ftu_qc_standalone.db")
 
@@ -1344,6 +1357,8 @@ def get_conn(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA journal_mode = WAL;")
     return conn
 
 
@@ -1540,40 +1555,116 @@ def rows_to_dicts(rows) -> list:
 
 
 def make_handler(db_path: Path):
+    class PayloadTooLargeError(Exception):
+        pass
+
+    class BadRequestError(Exception):
+        pass
+
+    def _clean_text(val, name: str, max_len: int = 500) -> str:
+        if not isinstance(val, str) or "\x00" in val:
+            raise BadRequestError(f"{name} không hợp lệ.")
+        s = val.strip()
+        if not s or len(s) > max_len:
+            raise BadRequestError(f"{name} phải dài từ 1 đến {max_len} ký tự.")
+        return s
+
+    def _parse_pos_int(val, name: str) -> int:
+        if isinstance(val, bool):
+            raise BadRequestError(f"{name} phải là số nguyên dương.")
+        try:
+            num = int(val)
+        except (TypeError, ValueError) as exc:
+            raise BadRequestError(f"{name} phải là số nguyên dương.") from exc
+        if num < 1 or num > 2_147_483_647:
+            raise BadRequestError(f"{name} nằm ngoài phạm vi hợp lệ.")
+        return num
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
 
-        def _send_json(self, code: int, payload: dict):
+        def version_string(self):
+            return "FTU-QC"
+
+        def _req_id(self) -> str:
+            raw = self.headers.get("X-Request-ID", "")
+            return raw if REQUEST_ID_RE.match(raw) else uuid.uuid4().hex
+
+        def _send_security_headers(self, req_id: str, is_api: bool):
+            self.send_header("X-Request-ID", req_id)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+            )
+            if is_api:
+                self.send_header("Cache-Control", "no-store, max-age=0")
+                self.send_header("Pragma", "no-cache")
+
+        def _send_json(self, code: int, payload: dict, req_id: str = ""):
+            rid = req_id or self._req_id()
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self._send_security_headers(rid, is_api=True)
             self.end_headers()
             self.wfile.write(raw)
 
-        def _send_html(self, html: str):
+        def _send_html(self, html: str, req_id: str = ""):
+            rid = req_id or self._req_id()
             raw = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self._send_security_headers(rid, is_api=False)
             self.end_headers()
             self.wfile.write(raw)
 
         def _read_json(self) -> dict:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            if length <= 0:
+            raw_len = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_len)
+            except ValueError as exc:
+                raise BadRequestError("Content-Length không hợp lệ.") from exc
+            if length < 0:
+                raise BadRequestError("Content-Length không hợp lệ.")
+            if length > MAX_BODY_BYTES:
+                raise PayloadTooLargeError("Payload quá lớn (tối đa 64 KB).")
+            if length == 0:
                 return {}
-            body = self.rfile.read(length).decode("utf-8")
-            return json.loads(body) if body.strip() else {}
+            body = self.rfile.read(length).decode("utf-8", errors="strict")
+            if not body.strip():
+                return {}
+            try:
+                parsed = json.loads(body)
+            except json.JSONDecodeError as exc:
+                raise BadRequestError("JSON không hợp lệ.") from exc
+            if not isinstance(parsed, dict):
+                raise BadRequestError("Payload phải là JSON object.")
+            return parsed
 
         def do_GET(self):
+            req_id = self._req_id()
+            try:
+                self._handle_get(req_id)
+            except Exception:
+                self._send_json(500, {"error": "Internal server error", "request_id": req_id}, req_id)
+
+        def _handle_get(self, req_id: str):
             parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
+            path = self.path.split("?", 1)[0]
             qs = urllib.parse.parse_qs(parsed.query)
 
             if path == "/":
-                return self._send_html(INDEX_HTML)
+                return self._send_html(INDEX_HTML, req_id)
 
             with DB_LOCK:
                 conn = get_conn(db_path)
@@ -1587,6 +1678,7 @@ def make_handler(db_path: Path):
                                 "engine_label": f"SQLite {sqlite3.sqlite_version} · Local 1-File",
                                 "migrated": is_migrated(conn),
                             },
+                            req_id,
                         )
 
                     if path == "/api/overview":
@@ -1612,13 +1704,20 @@ def make_handler(db_path: Path):
                                 "by_status": by_status,
                                 "by_type": by_type,
                             },
+                            req_id,
                         )
 
                     if path == "/api/erd":
-                        return self._send_json(200, {"mermaid": generate_mermaid_erd(conn)})
+                        return self._send_json(200, {"mermaid": generate_mermaid_erd(conn)}, req_id)
 
                     if path == "/api/lookup":
                         code = (qs.get("code", [""])[0]).strip()
+                        if not LOOKUP_CODE_RE.match(code):
+                            return self._send_json(
+                                400,
+                                {"error": "Mã tra cứu chỉ được chứa chữ, số và ký tự . _ - (tối đa 64 ký tự)."},
+                                req_id,
+                            )
                         person = conn.execute(
                             """SELECT p.* FROM core_person p
                                JOIN core_identifier i ON i.person_id = p.person_id
@@ -1626,7 +1725,7 @@ def make_handler(db_path: Path):
                             (code,),
                         ).fetchone()
                         if not person:
-                            return self._send_json(404, {"error": f"Không tìm thấy mã '{code}' trong core_identifier."})
+                            return self._send_json(404, {"error": f"Không tìm thấy mã '{code}' trong core_identifier."}, req_id)
                         idents = rows_to_dicts(
                             conn.execute(
                                 "SELECT system_name, external_code FROM core_identifier WHERE person_id = ? ORDER BY system_name",
@@ -1657,6 +1756,7 @@ def make_handler(db_path: Path):
                         return self._send_json(
                             200,
                             {"person": dict(person), "identifiers": idents, "scores": scores},
+                            req_id,
                         )
 
                     if path == "/api/appeals":
@@ -1675,7 +1775,7 @@ def make_handler(db_path: Path):
                                    ORDER BY r.request_id DESC"""
                             ).fetchall()
                         )
-                        return self._send_json(200, {"rows": rows})
+                        return self._send_json(200, {"rows": rows}, req_id)
 
                     if path == "/api/audit":
                         rows = rows_to_dicts(
@@ -1687,7 +1787,7 @@ def make_handler(db_path: Path):
                                    ORDER BY l.log_id DESC"""
                             ).fetchall()
                         )
-                        return self._send_json(200, {"rows": rows})
+                        return self._send_json(200, {"rows": rows}, req_id)
 
                     if path == "/api/queries":
                         mig = is_migrated(conn)
@@ -1695,50 +1795,70 @@ def make_handler(db_path: Path):
                             {"code": c, "title": t, "requires_migration": req_m, "locked": (req_m and not mig)}
                             for c, t, req_m, _ in QUERIES
                         ]
-                        return self._send_json(200, {"queries": items, "migrated": mig})
+                        return self._send_json(200, {"queries": items, "migrated": mig}, req_id)
 
                     if path.startswith("/api/queries/"):
                         code = urllib.parse.unquote(path.split("/api/queries/", 1)[1])
+                        if not QUERY_CODE_RE.match(code):
+                            return self._send_json(400, {"error": "Mã truy vấn không hợp lệ."}, req_id)
                         match = next((q for q in QUERIES if q[0] == code), None)
                         if not match:
-                            return self._send_json(404, {"error": f"Không có truy vấn {code}"})
+                            return self._send_json(404, {"error": f"Không có truy vấn {code}"}, req_id)
                         _, title, req_mig, sql = match
                         if req_mig and not is_migrated(conn):
-                            return self._send_json(400, {"error": f"Truy vấn {code} yêu cầu chạy Migration Mảng 5 trước."})
+                            return self._send_json(400, {"error": f"Truy vấn {code} yêu cầu chạy Migration Mảng 5 trước."}, req_id)
                         t1 = time.perf_counter()
                         rows = rows_to_dicts(conn.execute(sql).fetchall())
                         ms = round((time.perf_counter() - t1) * 1000, 2)
                         return self._send_json(
                             200,
                             {"code": code, "title": title, "sql": sql, "row_count": len(rows), "elapsed_ms": ms, "rows": rows},
+                            req_id,
                         )
 
                     if path == "/api/migration":
-                        return self._send_json(200, {"migrated": is_migrated(conn), "sql": SQL_MIGRATION_001.strip()})
+                        return self._send_json(200, {"migrated": is_migrated(conn), "sql": SQL_MIGRATION_001.strip()}, req_id)
 
-                    return self._send_json(404, {"error": "Endpoint không tồn tại"})
+                    return self._send_json(404, {"error": "Endpoint không tồn tại"}, req_id)
                 finally:
                     conn.close()
 
         def do_POST(self):
-            parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
+            req_id = self._req_id()
+            try:
+                self._handle_post(req_id)
+            except PayloadTooLargeError as exc:
+                self._send_json(413, {"error": str(exc), "request_id": req_id}, req_id)
+            except BadRequestError as exc:
+                self._send_json(400, {"error": str(exc), "request_id": req_id}, req_id)
+            except Exception:
+                self._send_json(500, {"error": "Internal server error", "request_id": req_id}, req_id)
+
+        def _handle_post(self, req_id: str):
+            path = self.path.split("?", 1)[0]
             data = self._read_json()
 
             if path == "/api/tests":
-                return self._send_json(200, run_test_suite())
+                return self._send_json(200, run_test_suite(), req_id)
 
             with DB_LOCK:
                 if path == "/api/reset":
                     init_db(db_path, reset=True)
-                    return self._send_json(200, {"message": "Đã reset CSDL SQLite demo về trạng thái sạch ban đầu."})
+                    return self._send_json(200, {"message": "Đã reset CSDL SQLite demo về trạng thái sạch ban đầu."}, req_id)
 
                 conn = get_conn(db_path)
                 try:
                     if path == "/api/appeals":
-                        score_id = int(data.get("score_id", 0))
-                        reason = str(data.get("reason", "Đề nghị phúc khảo điểm thi")).strip()
+                        extra_keys = set(data.keys()) - {"score_id", "reason", "submitted_date"}
+                        if extra_keys:
+                            raise BadRequestError(f"Trường không hợp lệ: {', '.join(sorted(extra_keys))}")
+                        score_id = _parse_pos_int(data.get("score_id"), "score_id")
+                        reason = _clean_text(data.get("reason", "Đề nghị phúc khảo điểm thi"), "reason", 500)
                         sub_date = str(data.get("submitted_date", REFERENCE_DATE)).strip()
+                        try:
+                            dt.date.fromisoformat(sub_date)
+                        except ValueError as exc:
+                            raise BadRequestError("submitted_date phải đúng định dạng YYYY-MM-DD.") from exc
                         sc = conn.execute(
                             """SELECT s.student_id, cs.term FROM ug_exam_score s
                                JOIN ug_class_section cs ON cs.section_id = s.section_id
@@ -1746,7 +1866,7 @@ def make_handler(db_path: Path):
                             (score_id,),
                         ).fetchone()
                         if not sc:
-                            return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"})
+                            return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"}, req_id)
                         sql_preview = (
                             f"INSERT INTO fact_request(...) VALUES ({sc['student_id']}, 1, 8, '{sc['term']}', 'grade_appeal', 'received');\n"
                             f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (last_insert_rowid(), {score_id}, ..., '{sub_date}');"
@@ -1762,13 +1882,18 @@ def make_handler(db_path: Path):
                                 (rid, score_id, reason, sub_date),
                             )
                             conn.commit()
-                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid})
+                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e), "sql": sql_preview})
+                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
 
                     if path.startswith("/api/requests/") and path.endswith("/forward"):
-                        rid = int(path.split("/")[3])
+                        parts = path.split("/")
+                        if len(parts) != 5:
+                            return self._send_json(404, {"error": "Endpoint không tồn tại"}, req_id)
+                        rid = _parse_pos_int(parts[3], "request_id")
+                        if not conn.execute("SELECT 1 FROM fact_request WHERE request_id = ?", (rid,)).fetchone():
+                            return self._send_json(404, {"error": f"Không tìm thấy hồ sơ request_id={rid}"}, req_id)
                         ap = conn.execute(
                             """SELECT c.faculty_id, cs.lecturer_id FROM qc_grade_appeal a
                                JOIN ug_exam_score s ON s.score_id = a.score_id
@@ -1785,28 +1910,50 @@ def make_handler(db_path: Path):
                             (rid, target_unit),
                         )
                         conn.commit()
-                        return self._send_json(200, {"message": f"Đã chuyển hồ sơ #{rid} sang Khoa (unit_id={target_unit}) qua Zamora."})
+                        return self._send_json(200, {"message": f"Đã chuyển hồ sơ #{rid} sang Khoa (unit_id={target_unit}) qua Zamora."}, req_id)
 
                     if path.startswith("/api/requests/") and path.endswith("/complete"):
-                        rid = int(path.split("/")[3])
+                        parts = path.split("/")
+                        if len(parts) != 5:
+                            return self._send_json(404, {"error": "Endpoint không tồn tại"}, req_id)
+                        rid = _parse_pos_int(parts[3], "request_id")
+                        if not conn.execute("SELECT 1 FROM fact_request WHERE request_id = ?", (rid,)).fetchone():
+                            return self._send_json(404, {"error": f"Không tìm thấy hồ sơ request_id={rid}"}, req_id)
                         sql_preview = f"UPDATE fact_request SET status = 'completed', closed_at = datetime('now') WHERE request_id = {rid};"
                         try:
                             conn.execute("UPDATE fact_request SET status = 'completed', closed_at = datetime('now') WHERE request_id = ?", (rid,))
                             conn.commit()
-                            return self._send_json(200, {"message": f"Đã hoàn tất hồ sơ #{rid}."})
+                            return self._send_json(200, {"message": f"Đã hoàn tất hồ sơ #{rid}."}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e), "sql": sql_preview})
+                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
 
                     if path.startswith("/api/requests/") and path.endswith("/approve"):
-                        rid = int(path.split("/")[3])
+                        parts = path.split("/")
+                        if len(parts) != 5:
+                            return self._send_json(404, {"error": "Endpoint không tồn tại"}, req_id)
+                        rid = _parse_pos_int(parts[3], "request_id")
+                        extra_keys = set(data.keys()) - {"regraded_score", "comment"}
+                        if extra_keys:
+                            raise BadRequestError(f"Trường không hợp lệ: {', '.join(sorted(extra_keys))}")
+                        if not conn.execute("SELECT 1 FROM fact_request WHERE request_id = ?", (rid,)).fetchone():
+                            return self._send_json(404, {"error": f"Không tìm thấy hồ sơ request_id={rid}"}, req_id)
                         regraded = data.get("regraded_score")
-                        comment = str(data.get("comment", "Đã phê duyệt điểm phúc khảo")).strip()
+                        if regraded is not None:
+                            if isinstance(regraded, bool):
+                                raise BadRequestError("regraded_score phải là số thực từ 0 đến 10.")
+                            try:
+                                regraded = float(regraded)
+                            except (TypeError, ValueError) as exc:
+                                raise BadRequestError("regraded_score phải là số thực từ 0 đến 10.") from exc
+                            if not (0.0 <= regraded <= 10.0):
+                                raise BadRequestError("regraded_score phải nằm trong khoảng 0..10.")
+                        comment = _clean_text(data.get("comment", "Đã phê duyệt điểm phúc khảo"), "comment", 500)
                         try:
                             if regraded is not None:
                                 conn.execute(
                                     "UPDATE qc_grade_appeal SET regraded_score = ?, reviewer_id = 5 WHERE request_id = ?",
-                                    (float(regraded), rid),
+                                    (regraded, rid),
                                 )
                             conn.execute(
                                 "INSERT INTO core_approval(request_id, unit_id, approver_id, decision, comment) VALUES (?, 1, 9, 'approved', ?)",
@@ -1817,16 +1964,16 @@ def make_handler(db_path: Path):
                                 (rid,),
                             )
                             conn.commit()
-                            return self._send_json(200, {"message": f"Đã phê duyệt, cập nhật điểm ({regraded}) và hoàn tất hồ sơ #{rid}."})
+                            return self._send_json(200, {"message": f"Đã phê duyệt, cập nhật điểm ({regraded}) và hoàn tất hồ sơ #{rid}."}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e)})
+                            return self._send_json(400, {"error": str(e)}, req_id)
 
                     if path == "/api/migrate":
                         apply_sqlite_migration(conn)
-                        return self._send_json(200, {"message": "Đã áp dụng thành công migration_001_complaints.sql (Mảng 5)."})
+                        return self._send_json(200, {"message": "Đã áp dụng thành công migration_001_complaints.sql (Mảng 5)."}, req_id)
 
-                    return self._send_json(404, {"error": "Endpoint không tồn tại"})
+                    return self._send_json(404, {"error": "Endpoint không tồn tại"}, req_id)
                 finally:
                     conn.close()
 

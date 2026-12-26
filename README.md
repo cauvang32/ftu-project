@@ -181,7 +181,38 @@ curl -fsS -X POST http://127.0.0.1:8313/api/reset
 
 ---
 
-## 6. GitHub Actions CI/CD (Chuẩn 2026)
+## 6. Kiến trúc Bảo mật & Chất lượng Phần mềm (ISO/IEC 27001:2022 & ISO/IEC 25010:2023)
+
+Phiên bản Web (cả Bản Server FastAPI/PostgreSQL lẫn Bản Local SQLite) được tăng cường các lớp kiểm soát theo **ISO/IEC 27001:2022** và mô hình chất lượng **ISO/IEC 25010:2023** *(chỉ ghi chú trong mã nguồn và `README.md`, giữ nguyên giao diện Web gọn sạch)*:
+
+| Nhóm kiểm soát (ISO/IEC) | Biện pháp triển khai thực tế trong mã nguồn & Docker |
+| :--- | :--- |
+| **Truyền tải & Tiêu đề HTTP** (`A.8.20`, `A.8.26`) | Bắt buộc trên mọi phản hồi: `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` cho `/api/*`, `Strict-Transport-Security` (khi bật `ENABLE_HSTS=true` hoặc từ trusted proxy `https`), và ẩn banner server (`--no-server-header` / `more_clear_headers` / `Server: FTU-QC`). |
+| **Xác thực, Secret & Chống CSRF** (`A.8.2`, `A.8.3`, `A.8.5`) | Tự sinh secret bằng [`server-postgres/scripts/init_secrets.sh`](server-postgres/scripts/init_secrets.sh) (`chmod 600`); fail-closed khi `ENV_MODE=production` còn mật khẩu mẫu; hỗ trợ `AUTO_GEN_ADMIN_KEY=true`, xác thực `X-API-Key` hằng thời gian (`hmac.compare_digest`), kiểm tra `Origin`/`Referer` trên mọi request `POST` (`403`), `TrustedHostMiddleware`, và tắt Swagger (`ENABLE_DOCS=false`). |
+| **Kiểm tra đầu vào & Chống SQLi** (`A.8.26`, `A.8.28`) | Toàn bộ truy vấn dùng **parameterized query** (`%s` / `?`) và `psycopg.sql.Identifier` cho schema sandbox; Pydantic v2 `extra="forbid"`, chỉ cho phép method `GET|HEAD|POST|OPTIONS` (`405`), bắt buộc `Content-Type: application/json` khi `POST` có body (`415`), regex strict (`LOOKUP_CODE_RE`, `QUERY_CODE_RE`, `YYYY-MM-DD`, điểm `0..10`, cấm null byte). |
+| **Chống lạm dụng, Bẫy Probe & Trusted Proxy** (`A.8.6`, `ISO/IEC 25010`) | Chỉ tin `X-Real-IP`/`X-Forwarded-*` từ `TRUSTED_PROXY_CIDRS` và `FORWARDED_ALLOW_IPS` (không dùng `*`); bộ giới hạn tần suất theo IP (`RATE_LIMIT_PER_MIN`, `429`), giới hạn body `64 KB` (`413`), bẫy probe `/.env`, `/.git`, `/wp-admin`, `*.sql` (`404` + log `path_probe` cho CrowdSec), và timeout DB (`connect_timeout=5`, `statement_timeout=10000`, SQLite `WAL`). |
+| **Nhật ký kiểm toán & Che lỗi** (`A.8.15`, `A.8.24`) | Log truy cập & sự kiện bảo mật dạng **JSON có cấu trúc** gắn `X-Request-ID` và IP thật (không ghi log `X-API-Key` hay `DATABASE_URL`); ngoại lệ chưa bắt trả về HTTP `500` chuẩn hóa kèm `request_id`. |
+| **Container & Edge Hardening** (`A.8.9`) | `web` chạy non-root `appuser` (`uid 10001`), `read_only: true` + `tmpfs /tmp` (`noexec,nosuid`), `cap_drop: ALL`, `no-new-privileges:true`, `cpus`/`pids_limit`/`mem_limit`, mặc định chỉ bind `127.0.0.1:8313` (hoặc 0 cổng mở với `docker-compose.npmplus.yml`), PostgreSQL bật `scram-sha-256`. |
+
+### Tự động sinh Secrets & Triển khai sau NPMplus + CrowdSec + Firewall Bouncer
+```bash
+cd server-postgres
+
+# 1. Tự động sinh mật khẩu DB, ADMIN_API_KEY và APP_SECRET_KEY (file .env quyền 600)
+./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
+
+# 2a. Triển khai zero-port trực tiếp trên Docker network `npmplus` (NPMplus trỏ tới http://ftu-qc-web:8313)
+docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
+
+# 2b. Hoặc triển khai qua loopback 127.0.0.1:8313 (nếu NPMplus chạy host mode / trỏ 127.0.0.1:8313)
+docker compose up -d --build
+```
+- **NPMplus → Proxy Host → Advanced → Custom Nginx Configuration:** dán nội dung [`server-postgres/deploy/npmplus/proxy-host-custom.conf`](server-postgres/deploy/npmplus/proxy-host-custom.conf) (dùng `$forward_scheme://$server:$port`, `more_clear_headers`, `client_max_body_size 64k;`, chặn method lạ `405`, bẫy probe cho CrowdSec/Firewall Bouncer, và block khóa `/api/(reset|migrate|tests)` theo IP nội bộ).
+- **NPMplus Global `http_top.conf` (tùy chọn):** chép [`server-postgres/deploy/npmplus/http_top.conf.snippet`](server-postgres/deploy/npmplus/http_top.conf.snippet) vào `/opt/npmplus/custom_nginx/http_top.conf` để bật `limit_req_zone` và `limit_conn_zone` ở tầng Nginx trước khi traffic chạm container.
+
+---
+
+## 7. GitHub Actions CI/CD (Chuẩn 2026)
 
 Repo tích hợp sẵn 2 workflow trong `.github/workflows/`:
 
@@ -207,7 +238,7 @@ git tag v1.0.0 && git push origin v1.0.0
 
 ---
 
-## 7. Cấu trúc thư mục & Xử lý sự cố thường gặp
+## 8. Cấu trúc thư mục & Xử lý sự cố thường gặp
 
 ```text
 ftu-project/

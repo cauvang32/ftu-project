@@ -124,6 +124,41 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
         assert ov_after["request_count"] == 9
 
 
+def _assert_iso_security_controls(base_url: str):
+    with httpx.Client(base_url=base_url, timeout=10.0) as client:
+        # 1. Security headers on HTML & API + no server version banner leak
+        home = client.get("/")
+        assert home.status_code == 200
+        for hdr, expected in [
+            ("x-content-type-options", "nosniff"),
+            ("x-frame-options", "DENY"),
+            ("referrer-policy", "no-referrer"),
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ]:
+            assert home.headers.get(hdr) == expected, (hdr, home.headers)
+        assert "permissions-policy" in home.headers
+        assert "frame-ancestors 'none'" in home.headers.get("content-security-policy", "")
+        assert "x-request-id" in home.headers
+        srv = home.headers.get("server", "").lower()
+        assert "uvicorn" not in srv and "python/" not in srv, srv
+
+        api_h = client.get("/api/health")
+        assert api_h.status_code == 200
+        assert "no-store" in api_h.headers.get("cache-control", "")
+
+        # 2. Strict input validation & injection / payload-size resistance
+        assert client.get("/api/lookup", params={"code": "' OR 1=1;--"}).status_code in (400, 422)
+        assert client.get("/api/queries/OP-01;DROP").status_code in (400, 404, 422)
+        assert client.post("/api/appeals", json={"score_id": 1, "submitted_date": "not-a-date"}).status_code in (400, 422)
+        assert client.post("/api/appeals", json={"score_id": 1, "extra_field": "bad"}).status_code in (400, 422)
+        assert client.post("/api/requests/3/approve", json={"regraded_score": 15.0}).status_code in (400, 422)
+        assert client.post("/api/requests/3/approve", json={"regraded_score": -1.0}).status_code in (400, 422)
+        assert client.post("/api/requests/-5/forward", json={}).status_code in (400, 404, 422)
+        oversized = client.post("/api/appeals", json={"score_id": 1, "reason": "A" * 70000})
+        assert oversized.status_code == 413
+
+
 def test_local_sqlite_cli_32_checks():
     res = subprocess.run(
         [sys.executable, str(LOCAL_SCRIPT), "--test"],
@@ -167,6 +202,7 @@ def test_local_sqlite_http_e2e(tmp_path):
             except Exception:
                 time.sleep(0.1)
         _run_e2e_workflow(base, "sqlite")
+        _assert_iso_security_controls(base)
     finally:
         proc.terminate()
         proc.wait(timeout=5)
@@ -297,6 +333,7 @@ def test_postgres_zip_cleanliness():
         "ftu-qc-postgres-server/.env.example",
         "ftu-qc-postgres-server/README.md",
         "ftu-qc-postgres-server/docker-compose.yml",
+        "ftu-qc-postgres-server/docker-compose.npmplus.yml",
         "ftu-qc-postgres-server/app/Dockerfile",
         "ftu-qc-postgres-server/app/requirements.txt",
         "ftu-qc-postgres-server/app/server.py",
@@ -308,9 +345,79 @@ def test_postgres_zip_cleanliness():
         "ftu-qc-postgres-server/db/05_seed.sql",
         "ftu-qc-postgres-server/db/06_queries.sql",
         "ftu-qc-postgres-server/db/migrations/migration_001_complaints.sql",
+        "ftu-qc-postgres-server/deploy/npmplus/proxy-host-custom.conf",
+        "ftu-qc-postgres-server/deploy/npmplus/http_top.conf.snippet",
+        "ftu-qc-postgres-server/scripts/init_secrets.sh",
         "ftu-qc-postgres-server/tests/run_checks.py",
     }
     assert expected.issubset(names), expected - names
+
+
+def test_init_secrets_script_and_permissions(tmp_path):
+    script = PG_DIR / "scripts" / "init_secrets.sh"
+    assert script.exists()
+    out_env = tmp_path / "prod.env"
+    res = subprocess.run(
+        [str(script), "--out", str(out_env), "--mode", "prod", "--domain", "qc.ftu.edu.vn", "--strict-writes"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert (out_env.stat().st_mode & 0o777) == 0o600
+    env_map = {}
+    for line in out_env.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env_map[k] = v
+    assert env_map["ENV_MODE"] == "production"
+    assert env_map["ENABLE_DOCS"] == "false"
+    assert env_map["ENABLE_HSTS"] == "true"
+    assert env_map["REQUIRE_API_KEY_FOR_WRITES"] == "true"
+    assert "qc.ftu.edu.vn" in env_map["ALLOWED_HOSTS"]
+    assert env_map["CORS_ORIGINS"] == "https://qc.ftu.edu.vn"
+    assert len(env_map["POSTGRES_PASSWORD"]) >= 32
+    assert env_map["POSTGRES_PASSWORD"] != "ftu_qc_secret_change_me"
+    assert len(env_map["ADMIN_API_KEY"]) >= 40
+    assert len(env_map["APP_SECRET_KEY"]) >= 64
+    # Must refuse overwrite without --force
+    again = subprocess.run([str(script), "--out", str(out_env)], capture_output=True, text=True, check=False)
+    assert again.returncode != 0
+
+
+def test_npmplus_configs_valid():
+    proxy_conf = (PG_DIR / "deploy" / "npmplus" / "proxy-host-custom.conf").read_text(encoding="utf-8")
+    top_conf = (PG_DIR / "deploy" / "npmplus" / "http_top.conf.snippet").read_text(encoding="utf-8")
+    assert "$forward_scheme://$server:$port" in proxy_conf
+    assert "more_clear_headers" in proxy_conf
+    assert "client_max_body_size 64k;" in proxy_conf
+    assert not re.search(r"^\s*limit_req_zone\b", proxy_conf, re.MULTILINE)
+    assert "limit_req_zone" in top_conf
+    assert "limit_conn_zone" in top_conf
+
+
+def test_ui_contains_no_iso_mentions():
+    spec = importlib.util.spec_from_file_location("mac_mod", LOCAL_SCRIPT)
+    mac_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mac_mod)
+    pg_html = (PG_DIR / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for txt in (pg_html, mac_mod.INDEX_HTML):
+        assert not re.search(r"\biso\b|iso/iec|owasp|crowdsec|npmplus", txt, re.IGNORECASE)
+
+
+def _assert_edge_hardening_postgres(base_url: str):
+    with httpx.Client(base_url=base_url, timeout=10.0) as client:
+        # Cross-origin CSRF rejection
+        r_csrf = client.post("/api/appeals", headers={"Origin": "https://evil.example"}, json={"score_id": 1})
+        assert r_csrf.status_code == 403
+        # Method allowlist enforcement
+        assert client.delete("/api/appeals").status_code == 405
+        # Non-JSON Content-Type enforcement on non-empty POST
+        r_ct = client.post("/api/appeals", content=b"score_id=1", headers={"Content-Type": "text/plain"})
+        assert r_ct.status_code == 415
+        # Scanner probe trap
+        assert client.get("/.env").status_code == 404
+        assert client.get("/.git/config").status_code == 404
 
 
 @pytest.mark.skipif(not _docker_server_ready(), reason="PostgreSQL Docker server not running on :8313")
@@ -319,3 +426,5 @@ def test_postgres_docker_server_openapi_and_e2e():
     assert docs.status_code == 200
     assert "Swagger UI" in docs.text or "OpenAPI" in docs.text
     _run_e2e_workflow("http://127.0.0.1:8313", "postgres")
+    _assert_iso_security_controls("http://127.0.0.1:8313")
+    _assert_edge_hardening_postgres("http://127.0.0.1:8313")

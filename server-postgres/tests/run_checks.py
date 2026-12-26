@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 CLI Auto-Test Runner cho Bản Server PostgreSQL (TINE313).
+Hỗ trợ truyền X-API-Key tự động nếu ADMIN_API_KEY được cấu hình.
 Chạy bên trong container `web`:
     docker compose exec web python /tests/run_checks.py
 """
@@ -17,7 +18,12 @@ def main():
     parser.add_argument("--url", default=os.environ.get("API_URL", "http://127.0.0.1:8313/api/tests"))
     args = parser.parse_args()
 
-    req = urllib.request.Request(args.url, data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    api_key = os.environ.get("ADMIN_API_KEY", "").strip()
+    if api_key:
+        headers["X-API-Key"] = api_key
+
+    req = urllib.request.Request(args.url, data=b"{}", method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))

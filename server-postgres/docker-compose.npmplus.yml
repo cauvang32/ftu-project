@@ -1,0 +1,17 @@
+# Override triển khai sau NPMplus + CrowdSec (không mở bất kỳ cổng nào trực tiếp ra host).
+# Khởi chạy:
+#   docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
+# Sau đó trỏ Proxy Host trong NPMplus tới: http://ftu-qc-web:8313
+
+services:
+  web:
+    container_name: ftu-qc-web
+    ports: !reset []
+    networks:
+      - default
+      - npmplus
+
+networks:
+  npmplus:
+    external: true
+    name: ${NPMPLUS_NETWORK:-npmplus}

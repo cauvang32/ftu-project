@@ -1,25 +1,38 @@
 # FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313) — Bản Server PostgreSQL
 
-## 1. Khởi chạy nhanh bằng Docker Compose
+## 1. Tự động sinh Secrets & Khởi chạy an toàn
+### A. Chế độ Production sau NPMplus + CrowdSec + Firewall Bouncer (Khuyến nghị)
+```bash
+# 1. Tự động sinh POSTGRES_PASSWORD, ADMIN_API_KEY, APP_SECRET_KEY (chmod 600)
+./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
+
+# 2. Chạy kèm override không mở cổng ra host (NPMplus trỏ trực tiếp tới ftu-qc-web:8313)
+docker compose -f docker-compose.yml -f docker-compose.npmplus.yml up -d --build
+```
+- **Hoặc chạy bind localhost (`127.0.0.1:8313`):**
+  ```bash
+  ./scripts/init_secrets.sh --mode prod --domain qc.ftu.edu.vn
+  docker compose up -d --build
+  ```
+
+### B. Chế độ Demo nhanh (mở sẵn Swagger `/docs`, không bắt buộc `X-API-Key`)
 ```bash
 cp .env.example .env
 docker compose up -d --build
 ```
-- **Giao diện Web Demo (4 tab offline):** `http://localhost:8313`
-- **Tài liệu OpenAPI (Swagger):** `http://localhost:8313/docs`
-- **PostgreSQL (chỉ bind localhost):** cổng `5432` (tự nạp `01_core.sql` → `05_seed.sql` khi khởi tạo volume mới)
+- **Giao diện Web Demo (4 tab offline):** `http://127.0.0.1:8313`
+- **Tài liệu OpenAPI (Swagger):** `http://127.0.0.1:8313/docs`
+- **PostgreSQL (chỉ bind `127.0.0.1`):** cổng `5432` (tự nạp `01_core.sql` → `05_seed.sql` khi khởi tạo volume mới)
 
-## 2. Chạy bộ kiểm thử tự động (32 Test Cases trong schema sandbox)
+## 2. Cấu hình NPMplus (Custom Nginx Configuration) & CrowdSec
+1. Trong **NPMplus → Proxy Hosts → Edit → Advanced → Custom Nginx Configuration**, dán toàn bộ nội dung file [`deploy/npmplus/proxy-host-custom.conf`](deploy/npmplus/proxy-host-custom.conf).
+   - Bật **Block Common Exploits** và **Force SSL / HTTP/2** ở tab SSL.
+   - Đích Forward Hostname / IP: `ftu-qc-web` (nếu dùng `docker-compose.npmplus.yml`) hoặc `127.0.0.1`, port `8313`, scheme `http`.
+2. *(Tùy chọn)* Để bật rate-limit + connection-limit ngay tại tầng Nginx/OpenResty: chép nội dung [`deploy/npmplus/http_top.conf.snippet`](deploy/npmplus/http_top.conf.snippet) vào `/opt/npmplus/custom_nginx/http_top.conf`, bỏ comment `limit_req` / `limit_conn` trong Custom Nginx Configuration và khởi động lại NPMplus (`docker compose restart npmplus`).
+3. Các probe `/.env`, `/.git`, `/wp-admin`, `*.sql`... trả về `404` kèm `access_log on;` để **CrowdSec** đọc log NPMplus và kích hoạt **Firewall Bouncer** chặn IP tấn công ở tầng kernel.
+
+## 3. Chạy bộ kiểm thử tự động (32 Test Cases trong schema sandbox)
 ```bash
 docker compose exec web python /tests/run_checks.py
 ```
-Bộ kiểm thử tự động xác minh:
-1. **4 Negative Tests**: CHECK điểm `0..10`, UNIQUE mã `Edusoft`, Trigger quá hạn **5 ngày làm việc**, Trigger chặn đóng đơn chưa phê duyệt.
-2. **13/13 truy vấn gốc** (`OP-01..08` + `Q-01..05`) trước migration.
-3. **Áp dụng `db/migrations/migration_001_complaints.sql`** (mở rộng an toàn Mảng 5 — Tiếp công dân & Khiếu nại).
-4. **Hồi quy 13/13 truy vấn cũ + truy vấn mới `Q-06`** sau migration.
-
-## 3. Triển khai Reverse Proxy HTTPS trên VPS
-- Đặt `127.0.0.1:5432:5432` (hoặc bỏ mục `ports` của `db`) để không lộ cổng PostgreSQL ra Internet.
-- Trỏ Nginx / Nginx Proxy Manager vào `http://127.0.0.1:8313`.
-- Trước buổi thuyết trình, bấm nút **Reset Demo DB** ở góc trên bên phải để đưa dữ liệu về trạng thái sạch trước migration.
+*(Nếu đã cấu hình `ADMIN_API_KEY` trong `.env`, `run_checks.py` tự động gửi kèm header `X-API-Key`.)*

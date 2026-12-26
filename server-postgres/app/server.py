@@ -1,44 +1,447 @@
-import datetime as dt
-import os
-import re
-import time
-import uuid
-from decimal import Decimal
-from pathlib import Path
-from typing import Any, Optional
+"""
+FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313) — FastAPI Backend.
 
-import psycopg
-from fastapi import FastAPI, HTTPException
+ISO/IEC 27001:2022 & ISO/IEC 25010:2023 Security & Software Quality Controls:
+  - A.8.2 / A.8.3 / A.8.5: Constant-time X-API-Key authentication (ADMIN_API_KEY),
+    runtime auto-generation option (AUTO_GEN_ADMIN_KEY=true), and fail-closed startup
+    guard refusing placeholder DB credentials when ENV_MODE=production.
+  - A.8.6 / Reliability: Per-IP sliding-window rate limiter (RATE_LIMIT_PER_MIN),
+    request payload size guard (MAX_BODY_BYTES, HTTP 413), and strict HTTP method
+    allowlist (405) + JSON Content-Type enforcement (415).
+  - A.8.15: Structured JSON access & security audit logging with real client IP
+    extracted only from TRUSTED_PROXY_CIDRS (NPMplus / loopback) and sanitized
+    X-Request-ID traceability (secrets/DSN never logged).
+  - A.8.20 / A.8.26: Strict HTTP security headers (CSP, X-Frame-Options: DENY,
+    X-Content-Type-Options: nosniff, Referrer-Policy, Permissions-Policy, COOP, CORP,
+    no-store on /api/*, conditional HSTS), same-origin CSRF guard on state-changing
+    requests, scanner probe logging (404), TrustedHost & explicit CORS allowlists.
+  - A.8.24 / A.8.28: Parameterized SQL queries, safe psycopg.sql.Identifier quoting,
+    strict Pydantic v2 (extra="forbid") + regex/range validation, DB connect_timeout
+    & statement_timeout, and sanitized 500 error responses.
+"""
+
+from collections import deque
+from contextlib import asynccontextmanager
+import datetime as dt
+from decimal import Decimal
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import threading
+import time
+from typing import Any, Optional
+import urllib.parse
+import uuid
+
+from fastapi import FastAPI, HTTPException, Path as FastAPIPath, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+import psycopg
+from psycopg import sql as pg_sql
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 REFERENCE_DATE = dt.date(2026, 12, 26)
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://ftu_qc:ftu_qc_secret_change_me@db:5432/ftu_qc")
 DB_DIR = Path(os.environ.get("DB_DIR", str(Path(__file__).resolve().parent.parent / "db")))
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
+ENV_MODE = os.environ.get("ENV_MODE", "demo").strip().lower()
+APP_SECRET_KEY = os.environ.get("APP_SECRET_KEY", "").strip() or secrets.token_hex(32)
+ADMIN_API_KEY = os.environ.get("ADMIN_API_KEY", "").strip()
+AUTO_GEN_ADMIN_KEY = os.environ.get("AUTO_GEN_ADMIN_KEY", "false").lower() == "true"
+if not ADMIN_API_KEY and AUTO_GEN_ADMIN_KEY:
+    ADMIN_API_KEY = secrets.token_urlsafe(36)
+
+REQUIRE_API_KEY_FOR_WRITES = os.environ.get("REQUIRE_API_KEY_FOR_WRITES", "false").lower() == "true"
+ENABLE_DOCS = os.environ.get("ENABLE_DOCS", "true").lower() != "false"
+ENABLE_HSTS = os.environ.get("ENABLE_HSTS", "false").lower() == "true"
+MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", "65536"))
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "300"))
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "*").split(",") if h.strip()]
+CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+CORS_HOSTNAMES = {urllib.parse.urlparse(o).hostname.lower() for o in CORS_ORIGINS if urllib.parse.urlparse(o).hostname}
+
+TRUSTED_PROXY_NETS = []
+for _cidr in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16").split(","):
+    _cidr = _cidr.strip()
+    if _cidr:
+        try:
+            TRUSTED_PROXY_NETS.append(ipaddress.ip_network(_cidr, strict=False))
+        except ValueError:
+            pass
+
 QUERY_HEADER_RE = re.compile(r"^-- === QUERY:\s*([^|]+)\|\s*([^|]+)\|\s*(\w+)\s*===$", re.MULTILINE)
+LOOKUP_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+QUERY_CODE_RE = re.compile(r"^(OP|Q)-\d{2}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc\.php|phpinfo|phpmyadmin|adminer)|(\.(sql|bak|old|orig|swp))$)", re.IGNORECASE)
+
+ALLOWED_METHODS = {"GET", "HEAD", "POST", "OPTIONS"}
+PRIVILEGED_PATHS = {"/api/reset", "/api/migrate", "/api/tests"}
+
+# Structured JSON logger (ISO/IEC 27001 A.8.15)
+logger = logging.getLogger("ftu_qc.security")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
+
+def emit_log(level: str, event: str, **fields: Any) -> None:
+    payload = {
+        "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "level": level,
+        "event": event,
+        **fields,
+    }
+    logger.info(json.dumps(payload, ensure_ascii=False))
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter (ISO/IEC 27001 A.8.6)."""
+
+    def __init__(self, limit_per_min: int):
+        self.limit = limit_per_min
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        if self.limit <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.limit:
+                return False
+            q.append(now)
+            return True
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(RATE_LIMIT_PER_MIN)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if ENV_MODE == "production" and "ftu_qc_secret_change_me" in DATABASE_URL:
+        raise RuntimeError("Refusing to start in production mode with default placeholder DATABASE_URL credentials.")
+    admin_fp = hashlib.sha256(ADMIN_API_KEY.encode("utf-8")).hexdigest()[:12] if ADMIN_API_KEY else "disabled"
+    emit_log(
+        "INFO",
+        "server_startup",
+        env_mode=ENV_MODE,
+        docs_enabled=ENABLE_DOCS,
+        admin_key_sha256_prefix=admin_fp,
+        require_key_for_writes=REQUIRE_API_KEY_FOR_WRITES,
+        rate_limit_per_min=RATE_LIMIT_PER_MIN,
+    )
+    yield
+
 
 app = FastAPI(
     title="FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)",
     description="API chuẩn 3NF cho Phòng Quản lý chất lượng và Tuân thủ (FTU) — PostgreSQL + FastAPI",
     version="1.0.0",
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+    lifespan=lifespan,
 )
+
+if ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+if CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
+    )
+
+
+def _clean_text(val: str, field_name: str, max_len: int = 500) -> str:
+    if "\x00" in val:
+        raise ValueError(f"{field_name} chứa ký tự điều khiển không hợp lệ")
+    cleaned = val.strip()
+    if not cleaned or len(cleaned) > max_len:
+        raise ValueError(f"{field_name} phải có độ dài từ 1 đến {max_len} ký tự")
+    return cleaned
 
 
 class AppealCreate(BaseModel):
-    score_id: int
-    reason: str = "Đề nghị phúc khảo điểm bài thi kết thúc học phần"
-    submitted_date: str = "2026-12-26"
+    model_config = ConfigDict(extra="forbid")
+
+    score_id: int = Field(ge=1, le=2_147_483_647)
+    reason: str = Field(default="Đề nghị phúc khảo điểm bài thi kết thúc học phần", min_length=1, max_length=500)
+    submitted_date: str = Field(default="2026-12-26", min_length=10, max_length=10)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, v: str) -> str:
+        return _clean_text(v, "reason", 500)
+
+    @field_validator("submitted_date")
+    @classmethod
+    def validate_date(cls, v: str) -> str:
+        try:
+            dt.date.fromisoformat(v)
+        except ValueError as exc:
+            raise ValueError("submitted_date phải đúng định dạng YYYY-MM-DD") from exc
+        return v
 
 
 class ApproveRequest(BaseModel):
-    regraded_score: Optional[float] = None
-    comment: str = "Khoa đã chấm lại & Phòng QLCL&TT phê duyệt"
+    model_config = ConfigDict(extra="forbid")
+
+    regraded_score: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    comment: str = Field(default="Khoa đã chấm lại & Phòng QLCL&TT phê duyệt", min_length=1, max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def validate_comment(cls, v: str) -> str:
+        return _clean_text(v, "comment", 500)
+
+
+def _is_trusted_proxy(peer_ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(peer_ip)
+    except ValueError:
+        return False
+    return any(addr in net for net in TRUSTED_PROXY_NETS)
+
+
+def _client_ip(request: Request) -> tuple[str, bool]:
+    peer = request.client.host if request.client else "unknown"
+    trusted = _is_trusted_proxy(peer)
+    if trusted:
+        real_ip = request.headers.get("x-real-ip", "").strip()
+        if real_ip:
+            return real_ip, True
+        fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if fwd:
+            return fwd, True
+    return peer, trusted
+
+
+def _effective_hostname(request: Request, trusted_proxy: bool) -> str:
+    raw_host = ""
+    if trusted_proxy:
+        raw_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    if not raw_host:
+        raw_host = request.headers.get("host", "").strip()
+    if not raw_host:
+        return ""
+    if raw_host.startswith("["):
+        return raw_host.split("]", 1)[0].lstrip("[").lower()
+    return raw_host.split(":", 1)[0].lower()
+
+
+def _origin_allowed(request: Request, trusted_proxy: bool) -> bool:
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return True
+    origin = request.headers.get("origin", "").strip()
+    referer = request.headers.get("referer", "").strip()
+    source = origin or referer
+    if not source:
+        return True
+    if source.lower() == "null":
+        return False
+    parsed = urllib.parse.urlparse(source)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    src_host = parsed.hostname.lower()
+    eff_host = _effective_hostname(request, trusted_proxy)
+    return src_host == eff_host or src_host in CORS_HOSTNAMES
+
+
+def _requires_admin_key(request: Request) -> bool:
+    if not ADMIN_API_KEY:
+        return False
+    if request.url.path in PRIVILEGED_PATHS and request.method == "POST":
+        return True
+    if REQUIRE_API_KEY_FOR_WRITES and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        return True
+    return False
+
+
+def _attach_security_headers(response, request: Request, req_id: str, trusted_proxy: bool) -> None:
+    path = request.url.path
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    if path.startswith("/docs") or path.startswith("/redoc"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self' https://cdn.jsdelivr.net; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "img-src 'self' data: https://fastapi.tiangolo.com; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        )
+    else:
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        )
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    proto = request.headers.get("x-forwarded-proto", "").lower() if trusted_proxy else ""
+    if ENABLE_HSTS or proto == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+
+@app.middleware("http")
+async def iso_security_middleware(request: Request, call_next):
+    t0 = time.perf_counter()
+    raw_req_id = request.headers.get("x-request-id", "")
+    req_id = raw_req_id if REQUEST_ID_RE.match(raw_req_id) else uuid.uuid4().hex
+    ip, trusted_proxy = _client_ip(request)
+    path = request.url.path
+
+    if request.method not in ALLOWED_METHODS:
+        resp = JSONResponse(status_code=405, content={"error": "Method not allowed", "request_id": req_id})
+        _attach_security_headers(resp, request, req_id, trusted_proxy)
+        emit_log("WARNING", "method_not_allowed", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=405)
+        return resp
+
+    if PROBE_PATH_RE.search(path):
+        resp = JSONResponse(status_code=404, content={"error": "Not found", "request_id": req_id})
+        _attach_security_headers(resp, request, req_id, trusted_proxy)
+        emit_log(
+            "WARNING",
+            "path_probe",
+            request_id=req_id,
+            client_ip=ip,
+            method=request.method,
+            path=path,
+            user_agent=request.headers.get("user-agent", "")[:160],
+            status_code=404,
+        )
+        return resp
+
+    if not RATE_LIMITER.allow(ip):
+        resp = JSONResponse(
+            status_code=429,
+            content={"error": "Too many requests", "request_id": req_id},
+            headers={"Retry-After": "60"},
+        )
+        _attach_security_headers(resp, request, req_id, trusted_proxy)
+        emit_log("WARNING", "rate_limit_exceeded", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=429)
+        return resp
+
+    if not _origin_allowed(request, trusted_proxy):
+        resp = JSONResponse(status_code=403, content={"error": "Forbidden: cross-origin request rejected", "request_id": req_id})
+        _attach_security_headers(resp, request, req_id, trusted_proxy)
+        emit_log("WARNING", "origin_mismatch", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=403)
+        return resp
+
+    content_len = request.headers.get("content-length")
+    if content_len:
+        try:
+            if int(content_len) > MAX_BODY_BYTES:
+                resp = JSONResponse(
+                    status_code=413,
+                    content={"error": "Payload too large", "max_bytes": MAX_BODY_BYTES, "request_id": req_id},
+                )
+                _attach_security_headers(resp, request, req_id, trusted_proxy)
+                emit_log("WARNING", "payload_too_large", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=413)
+                return resp
+        except ValueError:
+            resp = JSONResponse(status_code=400, content={"error": "Invalid Content-Length", "request_id": req_id})
+            _attach_security_headers(resp, request, req_id, trusted_proxy)
+            return resp
+
+    if request.method == "POST":
+        body = await request.body()
+        if len(body) > MAX_BODY_BYTES:
+            resp = JSONResponse(
+                status_code=413,
+                content={"error": "Payload too large", "max_bytes": MAX_BODY_BYTES, "request_id": req_id},
+            )
+            _attach_security_headers(resp, request, req_id, trusted_proxy)
+            emit_log("WARNING", "payload_too_large", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=413)
+            return resp
+        if len(body) > 0:
+            ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                resp = JSONResponse(
+                    status_code=415,
+                    content={"error": "Unsupported Media Type: expected application/json", "request_id": req_id},
+                )
+                _attach_security_headers(resp, request, req_id, trusted_proxy)
+                emit_log("WARNING", "unsupported_media_type", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=415)
+                return resp
+
+    if _requires_admin_key(request):
+        provided = request.headers.get("x-api-key", "")
+        if not provided or not hmac.compare_digest(provided.encode("utf-8"), ADMIN_API_KEY.encode("utf-8")):
+            resp = JSONResponse(
+                status_code=401,
+                content={"error": "Unauthorized: invalid or missing X-API-Key", "request_id": req_id},
+            )
+            _attach_security_headers(resp, request, req_id, trusted_proxy)
+            emit_log("WARNING", "auth_failed", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=401)
+            return resp
+
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        emit_log(
+            "ERROR",
+            "unhandled_exception",
+            request_id=req_id,
+            client_ip=ip,
+            method=request.method,
+            path=path,
+            error_type=type(exc).__name__,
+        )
+        response = JSONResponse(status_code=500, content={"error": "Internal server error", "request_id": req_id})
+
+    _attach_security_headers(response, request, req_id, trusted_proxy)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+    emit_log(
+        "INFO",
+        "http_access",
+        request_id=req_id,
+        client_ip=ip,
+        method=request.method,
+        path=path,
+        status_code=response.status_code,
+        elapsed_ms=elapsed_ms,
+    )
+    return response
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    req_id = request.headers.get("x-request-id", "")
+    if not REQUEST_ID_RE.match(req_id):
+        req_id = uuid.uuid4().hex
+    emit_log("ERROR", "unhandled_exception", request_id=req_id, path=request.url.path, error_type=type(exc).__name__)
+    return JSONResponse(status_code=500, content={"error": "Internal server error", "request_id": req_id})
 
 
 def get_conn():
-    return psycopg.connect(DATABASE_URL)
+    return psycopg.connect(DATABASE_URL, connect_timeout=5, options="-c statement_timeout=10000")
 
 
 def add_working_days(start: dt.date, days: int) -> dt.date:
@@ -193,8 +596,10 @@ def erd():
 
 
 @app.get("/api/lookup")
-def lookup(code: str):
+def lookup(code: str = Query(min_length=1, max_length=64)):
     code = code.strip()
+    if not LOOKUP_CODE_RE.match(code):
+        raise HTTPException(status_code=400, detail="Mã tra cứu chỉ được chứa chữ, số và ký tự . _ - (tối đa 64 ký tự).")
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT p.* FROM core_person p
@@ -287,8 +692,11 @@ def create_appeal(body: AppealCreate):
 
 
 @app.post("/api/requests/{request_id}/forward")
-def forward_request(request_id: int):
+def forward_request(request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM fact_request WHERE request_id = %s", (request_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ request_id={request_id}")
         cur.execute(
             """SELECT c.faculty_id FROM qc_grade_appeal a
                JOIN ug_exam_score s ON s.score_id = a.score_id
@@ -310,9 +718,12 @@ def forward_request(request_id: int):
 
 
 @app.post("/api/requests/{request_id}/complete")
-def complete_request(request_id: int):
+def complete_request(request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
     sql_preview = f"UPDATE fact_request SET status = 'completed', closed_at = NOW() WHERE request_id = {request_id};"
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM fact_request WHERE request_id = %s", (request_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ request_id={request_id}")
         try:
             cur.execute("UPDATE fact_request SET status = 'completed', closed_at = NOW() WHERE request_id = %s", (request_id,))
             conn.commit()
@@ -323,8 +734,11 @@ def complete_request(request_id: int):
 
 
 @app.post("/api/requests/{request_id}/approve")
-def approve_request(request_id: int, body: ApproveRequest):
+def approve_request(body: ApproveRequest, request_id: int = FastAPIPath(ge=1, le=2_147_483_647)):
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM fact_request WHERE request_id = %s", (request_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ request_id={request_id}")
         try:
             if body.regraded_score is not None:
                 cur.execute(
@@ -373,7 +787,9 @@ def list_queries():
 
 
 @app.get("/api/queries/{code}")
-def run_query(code: str):
+def run_query(code: str = FastAPIPath(min_length=4, max_length=16)):
+    if not QUERY_CODE_RE.match(code):
+        raise HTTPException(status_code=400, detail="Mã truy vấn không hợp lệ.")
     queries = parse_queries()
     match = next((q for q in queries if q["code"] == code), None)
     if not match:
@@ -397,16 +813,16 @@ def run_query(code: str):
 
 @app.get("/api/migration")
 def get_migration():
-    sql = (DB_DIR / "migrations" / "migration_001_complaints.sql").read_text(encoding="utf-8").strip()
+    sql_text = (DB_DIR / "migrations" / "migration_001_complaints.sql").read_text(encoding="utf-8").strip()
     with get_conn() as conn:
-        return {"migrated": is_migrated(conn), "sql": sql}
+        return {"migrated": is_migrated(conn), "sql": sql_text}
 
 
 @app.post("/api/migrate")
 def apply_migration():
-    sql = (DB_DIR / "migrations" / "migration_001_complaints.sql").read_text(encoding="utf-8")
+    sql_text = (DB_DIR / "migrations" / "migration_001_complaints.sql").read_text(encoding="utf-8")
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(sql)
+        cur.execute(sql_text)
         conn.commit()
     return {"message": "Đã áp dụng thành công migration_001_complaints.sql (Mảng 5)."}
 
@@ -420,19 +836,19 @@ def run_tests():
         cases.append({"group": group, "name": name, "ok": ok, "detail": detail})
 
     schema_name = f"test_sandbox_{uuid.uuid4().hex[:8]}"
+    schema_ident = pg_sql.Identifier(schema_name)
     queries = parse_queries()
     mig_sql = (DB_DIR / "migrations" / "migration_001_complaints.sql").read_text(encoding="utf-8")
 
     with get_conn() as conn:
         try:
             with conn.cursor() as cur:
-                cur.execute(f"CREATE SCHEMA {schema_name}")
-                cur.execute(f"SET search_path TO {schema_name}")
+                cur.execute(pg_sql.SQL("CREATE SCHEMA {}").format(schema_ident))
+                cur.execute(pg_sql.SQL("SET search_path TO {}").format(schema_ident))
                 for fname in ("01_core.sql", "02_external.sql", "03_qc_schema.sql", "04_triggers_views.sql", "05_seed.sql"):
                     cur.execute((DB_DIR / fname).read_text(encoding="utf-8"))
                 conn.commit()
 
-                # 1. 4 Negative Tests (using SAVEPOINT so sandbox stays healthy)
                 neg = [
                     (
                         "Negative Tests",
@@ -458,10 +874,10 @@ def run_tests():
                         "UPDATE fact_request SET status = 'completed' WHERE request_id = 3",
                     ),
                 ]
-                for grp, label, sql in neg:
+                for grp, label, q_sql in neg:
                     cur.execute("SAVEPOINT sp_neg")
                     try:
-                        cur.execute(sql)
+                        cur.execute(q_sql)
                         cur.execute("ROLLBACK TO SAVEPOINT sp_neg")
                         rec(grp, label, False, "Không chặn được thao tác vi phạm!")
                     except psycopg.Error as e:
@@ -469,7 +885,6 @@ def run_tests():
                         rec(grp, label, True, str(e).splitlines()[0])
                 conn.commit()
 
-                # 2. 13 Core Queries Pre-Migration
                 for q in queries:
                     if q["requires_migration"]:
                         continue
@@ -477,7 +892,6 @@ def run_tests():
                     rows = cur.fetchall()
                     rec("Pre-Migration (13)", f"{q['code']} — {q['title']}", len(rows) > 0, f"{len(rows)} dòng")
 
-                # 3. Migration Mảng 5
                 cur.execute(mig_sql)
                 conn.commit()
                 cur.execute(
@@ -488,7 +902,6 @@ def run_tests():
                 has_col = cur.fetchone()[0] == 1
                 rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", has_col, "Đã thêm qc_complaint + is_confidential (NULL)")
 
-                # 4. 14 Queries Post-Migration
                 for q in queries:
                     cur.execute(q["sql"])
                     rows = cur.fetchall()
@@ -497,7 +910,7 @@ def run_tests():
             conn.rollback()
             with conn.cursor() as cur:
                 cur.execute("SET search_path TO public")
-                cur.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
+                cur.execute(pg_sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema_ident))
             conn.commit()
 
     passed = sum(1 for c in cases if c["ok"])
