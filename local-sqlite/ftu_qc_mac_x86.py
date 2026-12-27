@@ -771,11 +771,11 @@ INDEX_HTML = r"""<!DOCTYPE html>
   }
   .login-card {
     width: 100%;
-    max-width: 400px;
+    max-width: 430px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
-    padding: 28px 26px 24px;
+    padding: 26px 26px 22px;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
   }
   .login-hd {
@@ -796,6 +796,32 @@ INDEX_HTML = r"""<!DOCTYPE html>
   }
   .login-hd h1 { margin: 0; font-size: 16px; line-height: 1.3; }
   .login-hd p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .role-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    margin-bottom: 16px;
+    background: #eceae3;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+  }
+  .role-switch button {
+    border: none;
+    background: transparent;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .role-switch button.active {
+    background: var(--surface);
+    color: var(--crimson);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
   .field { margin-bottom: 14px; }
   .field label {
     display: block;
@@ -805,6 +831,15 @@ INDEX_HTML = r"""<!DOCTYPE html>
     margin-bottom: 5px;
   }
   .field input { width: 100%; padding: 9px 11px; font-size: 13.5px; }
+  .demo-hint {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
   .login-foot {
     margin-top: 14px;
     padding-top: 12px;
@@ -835,19 +870,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
     justify-content: space-between;
     gap: 12px;
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
+  .brand { display: flex; align-items: center; gap: 10px; }
   .brand-title { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.25; }
   .brand-sub { font-size: 12px; color: var(--muted); }
-  .hdr-right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
+  .hdr-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .pill-stat {
     display: inline-flex;
     align-items: center;
@@ -861,18 +887,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
   }
   .pill-stat.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
   .pill-stat.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #16a34a;
-  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; }
   .dot.warn { background: #d97706; }
 
-  .tabbar {
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
+  .tabbar { background: var(--surface); border-bottom: 1px solid var(--border); }
   .tabbar-inner {
     max-width: 1220px;
     margin: 0 auto;
@@ -897,11 +915,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
   .tab-btn.active { color: var(--crimson); border-bottom-color: var(--crimson); }
 
   /* Workspace */
-  .main {
-    max-width: 1220px;
-    margin: 20px auto 48px;
-    padding: 0 20px;
-  }
+  .main { max-width: 1220px; margin: 20px auto 48px; padding: 0 20px; }
   .panel { display: none; }
   .panel.active { display: block; }
 
@@ -932,9 +946,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
   .btn.danger { background: var(--surface); border-color: var(--err-border); color: var(--err); }
   .btn.danger:hover:not(:disabled) { background: var(--err-bg); border-color: var(--err); }
   .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .btn.xs { padding: 2px 7px; font-size: 11px; }
   .btn.block { width: 100%; }
 
-  input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
+  input[type="text"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
     font-family: inherit;
     font-size: 13px;
     padding: 7px 10px;
@@ -944,7 +959,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     color: var(--ink);
     outline: none;
   }
-  input:focus, select:focus {
+  input:focus, select:focus, textarea:focus {
     border-color: var(--crimson);
     box-shadow: 0 0 0 2px rgba(166, 25, 46, 0.12);
   }
@@ -959,19 +974,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
     margin-bottom: 16px;
     overflow: hidden;
   }
-  .kpi-cell {
-    padding: 15px 18px;
-    border-right: 1px solid var(--border);
-  }
+  .kpi-cell { padding: 15px 18px; border-right: 1px solid var(--border); }
   .kpi-cell:last-child { border-right: none; }
   .kpi-lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
-  .kpi-num {
-    font-size: 26px;
-    font-weight: 700;
-    margin-top: 3px;
-    line-height: 1.15;
-    font-variant-numeric: tabular-nums;
-  }
+  .kpi-num { font-size: 26px; font-weight: 700; margin-top: 3px; line-height: 1.15; font-variant-numeric: tabular-nums; }
   .kpi-num.alert-txt { color: var(--crimson); }
   .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 
@@ -988,19 +994,8 @@ INDEX_HTML = r"""<!DOCTYPE html>
     border-radius: var(--r-md);
   }
 
-  .grid-2 {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    margin-bottom: 16px;
-  }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    margin-bottom: 16px;
-    overflow: hidden;
-  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: 16px; overflow: hidden; }
   .card-hd {
     padding: 12px 16px;
     background: var(--surface-sub);
@@ -1016,12 +1011,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
   /* Distribution Bars */
   .dist-list { display: flex; flex-direction: column; gap: 10px; }
-  .dist-meta {
-    display: flex;
-    justify-content: space-between;
-    font-size: 12.5px;
-    margin-bottom: 4px;
-  }
+  .dist-meta { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
   .dist-val { font-family: var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .bar-track { height: 7px; border-radius: 3px; background: #efede8; overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 3px; background: var(--crimson); }
@@ -1032,12 +1022,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
   .bar-fill.s-received { background: #1d4ed8; }
 
   /* Collapsible Details */
-  details.box {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    margin-bottom: 16px;
-  }
+  details.box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: 16px; }
   details.box > summary {
     padding: 12px 16px;
     font-weight: 700;
@@ -1053,23 +1038,8 @@ INDEX_HTML = r"""<!DOCTYPE html>
   .details-body { padding: 14px 16px; }
 
   /* Segmented Control */
-  .seg {
-    display: inline-flex;
-    padding: 2px;
-    background: #eceae3;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--border);
-  }
-  .seg button {
-    border: none;
-    background: transparent;
-    padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--ink-2);
-    border-radius: 3px;
-    cursor: pointer;
-  }
+  .seg { display: inline-flex; padding: 2px; background: #eceae3; border-radius: var(--r-sm); border: 1px solid var(--border); }
+  .seg button { border: none; background: transparent; padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--ink-2); border-radius: 3px; cursor: pointer; }
   .seg button.active { background: var(--surface); color: var(--crimson); }
 
   /* Visual ERD Explorer */
@@ -1099,84 +1069,27 @@ INDEX_HTML = r"""<!DOCTYPE html>
     display: flex;
     justify-content: space-between;
   }
-  .erd-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 10px;
-  }
-  .erd-tbl {
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    cursor: pointer;
-    overflow: hidden;
-  }
+  .erd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .erd-tbl { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); cursor: pointer; overflow: hidden; }
   .erd-tbl.selected { border-color: var(--crimson); box-shadow: 0 0 0 2px rgba(166, 25, 46, 0.14); }
   .erd-tbl.related { border-color: #1d4ed8; background: #fbfcff; }
   .erd-tbl.dimmed { opacity: 0.42; }
-  .erd-tbl-hd {
-    padding: 6px 10px;
-    background: var(--surface-sub);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    justify-content: space-between;
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 700;
-  }
+  .erd-tbl-hd { padding: 6px 10px; background: var(--surface-sub); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; font-family: var(--mono); font-size: 12px; font-weight: 700; }
   .erd-cols { padding: 4px 0; }
-  .erd-col {
-    display: flex;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 2px 10px;
-    font-size: 11.5px;
-    font-family: var(--mono);
-  }
+  .erd-col { display: flex; justify-content: space-between; gap: 6px; padding: 2px 10px; font-size: 11.5px; font-family: var(--mono); }
   .ktag { font-size: 9.5px; font-weight: 700; padding: 0 4px; border-radius: 2px; margin-left: 3px; }
   .ktag.pk { background: #fef3c7; color: #92400e; }
   .ktag.fk { background: #dbeafe; color: #1e40af; }
 
   /* Tables & Tags */
   .tbl-wrap { overflow-x: auto; max-height: 450px; }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-  th, td {
-    text-align: left;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
-  th {
-    position: sticky;
-    top: 0;
-    background: var(--surface-sub);
-    color: var(--ink-2);
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    border-bottom: 1px solid var(--border-strong);
-    white-space: nowrap;
-  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { position: sticky; top: 0; background: var(--surface-sub); color: var(--ink-2); font-size: 11.5px; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
   td.num, th.num { text-align: right; font-family: var(--mono); }
   tbody tr:hover td { background: #faf8f4; }
 
-  .tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 7px;
-    border-radius: 3px;
-    font-size: 11.5px;
-    font-weight: 600;
-    font-family: var(--mono);
-    border: 1px solid transparent;
-    white-space: nowrap;
-  }
+  .tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 3px; font-size: 11.5px; font-weight: 600; font-family: var(--mono); border: 1px solid transparent; white-space: nowrap; }
   .tag.received { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
   .tag.processing { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
   .tag.need_info, .tag.fail { background: var(--err-bg); color: var(--err); border-color: var(--err-border); }
@@ -1190,146 +1103,44 @@ INDEX_HTML = r"""<!DOCTYPE html>
     justify-content: space-between;
     gap: 10px;
     padding: 10px 14px;
-    margin: 12px 0;
+    margin: 10px 0 12px;
     background: var(--surface-sub);
     border: 1px solid var(--border);
     border-left: 3px solid var(--ok);
     border-radius: var(--r-sm);
   }
-  .chip {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    padding: 2px 7px;
-    border-radius: 3px;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-  }
-  .callout {
-    padding: 10px 14px;
-    border-radius: var(--r-sm);
-    margin: 10px 0;
-    font-size: 13px;
-    border: 1px solid;
-    border-left-width: 3px;
-  }
+  .chip { font-family: var(--mono); font-size: 11.5px; padding: 2px 7px; border-radius: 3px; background: var(--surface); border: 1px solid var(--border-strong); }
+  .callout { padding: 10px 14px; border-radius: var(--r-sm); margin: 10px 0; font-size: 13px; border: 1px solid; border-left-width: 3px; }
   .callout.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); border-left-color: var(--ok); }
   .callout.err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); border-left-color: var(--err); }
   .callout.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); border-left-color: var(--warn); }
 
-  /* Code Box */
-  pre.code-box {
-    background: #14171d;
-    color: #e4e7ec;
-    padding: 12px 14px;
-    border-radius: var(--r-sm);
-    font-family: var(--mono);
-    font-size: 12px;
-    line-height: 1.55;
-    overflow-x: auto;
-    margin: 0;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
+  pre.code-box { background: #14171d; color: #e4e7ec; padding: 12px 14px; border-radius: var(--r-sm); font-family: var(--mono); font-size: 12px; line-height: 1.55; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
   .sql-kw { color: #f472b6; font-weight: 600; }
   .sql-fn { color: #93c5fd; }
   .sql-str { color: #86efac; }
   .sql-num { color: #fcd34d; }
   .sql-cmt { color: #6b7280; font-style: italic; }
 
-  /* Query Workbench */
-  .q-layout {
-    display: grid;
-    grid-template-columns: 310px minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  .q-list {
-    max-height: 520px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .q-group-lbl {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin: 8px 0 4px;
-  }
-  .q-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    width: 100%;
-    text-align: left;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    color: var(--ink);
-    font-size: 12.5px;
-    cursor: pointer;
-  }
+  .q-layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .q-list { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .q-group-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); margin: 8px 0 4px; }
+  .q-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font-size: 12.5px; cursor: pointer; }
   .q-item:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--border-strong); }
   .q-item.active { background: var(--crimson-tint); border-color: var(--crimson); color: var(--crimson-dark); }
   .q-item:disabled { opacity: 0.55; cursor: not-allowed; }
-  .q-code {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: #efede8;
-    flex-shrink: 0;
-  }
+  .q-code { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: #efede8; flex-shrink: 0; }
   .q-item.active .q-code { background: var(--crimson); color: #fff; }
 
-  /* Test Progress */
   .prog-bar { display: flex; height: 8px; border-radius: 3px; overflow: hidden; background: #eceae3; margin-top: 8px; }
   .prog-ok { background: var(--ok); }
   .prog-err { background: var(--err); }
 
-  /* Modal & Toast */
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 18, 24, 0.52);
-    z-index: 60;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-  }
+  .backdrop { position: fixed; inset: 0; background: rgba(15, 18, 24, 0.52); z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px; }
   .backdrop.open { display: flex; }
-  .modal-box {
-    width: 100%;
-    max-width: 440px;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-md);
-    box-shadow: 0 20px 50px rgba(0,0,0,0.25);
-    overflow: hidden;
-  }
-  .toast-stack {
-    position: fixed;
-    right: 18px;
-    bottom: 18px;
-    z-index: 80;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-width: 360px;
-  }
-  .toast {
-    padding: 10px 14px;
-    border-radius: var(--r-sm);
-    background: #17191c;
-    color: #fff;
-    border-left: 3px solid var(--crimson);
-    font-size: 12.5px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.2);
-  }
+  .modal-box { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md); box-shadow: 0 20px 50px rgba(0,0,0,0.25); overflow: hidden; }
+  .toast-stack { position: fixed; right: 18px; bottom: 18px; z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+  .toast { padding: 10px 14px; border-radius: var(--r-sm); background: #17191c; color: #fff; border-left: 3px solid var(--crimson); font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
   .toast.ok { border-left-color: #22c55e; }
   .toast.err { border-left-color: #ef4444; }
 
@@ -1347,7 +1158,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
 
-<!-- LOGIN PAGE -->
+<!-- SPLIT LOGIN PAGE (Sinh viên / Cán bộ & Giảng viên) -->
 <section id="loginView" class="login-wrap hidden">
   <form class="login-card" onsubmit="submitLogin(event)">
     <div class="login-hd">
@@ -1359,27 +1170,152 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
       <div>
         <h1>Phòng Quản lý chất lượng và Tuân thủ</h1>
-        <p>Trường ĐH Ngoại thương (FTU) · Hệ thống quản lý hồ sơ TINE313</p>
+        <p>Trường ĐH Ngoại thương (FTU) · Cổng thông tin TINE313</p>
       </div>
     </div>
+
+    <div class="role-switch" role="tablist" aria-label="Chọn đối tượng đăng nhập">
+      <button type="button" id="roleStudentBtn" class="active" onclick="setLoginRole('student')">Sinh viên</button>
+      <button type="button" id="roleStaffBtn" onclick="setLoginRole('staff')">Cán bộ / Giảng viên</button>
+    </div>
+
     <div id="loginErr"></div>
     <div class="field">
-      <label for="loginUser">Tên đăng nhập</label>
-      <input type="text" id="loginUser" value="admin" autocomplete="username" required>
+      <label for="loginUser" id="loginUserLbl">Mã sinh viên (Edusoft)</label>
+      <input type="text" id="loginUser" value="2311110001" placeholder="Nhập mã sinh viên (vd: 2311110001)" autocomplete="username" required>
+      <div class="demo-hint" id="studentLoginHints">
+        <span>Chọn nhanh SV mẫu:</span>
+        <button type="button" class="btn xs" onclick="fillStudent('2311110001')">2311110001</button>
+        <button type="button" class="btn xs" onclick="fillStudent('2311110002')">2311110002</button>
+        <button type="button" class="btn xs" onclick="fillStudent('2311110003')">2311110003</button>
+      </div>
     </div>
     <div class="field">
       <label for="loginPass">Mật khẩu</label>
-      <input type="password" id="loginPass" autocomplete="current-password" placeholder="Nhập mật khẩu quản trị" required>
+      <input type="password" id="loginPass" autocomplete="current-password" placeholder="Nhập mật khẩu sinh viên" required>
     </div>
-    <button type="submit" class="btn primary block" id="loginBtn">Đăng nhập hệ thống</button>
+    <button type="submit" class="btn primary block" id="loginBtn">Đăng nhập Cổng Sinh viên</button>
     <div class="login-foot">
-      <span id="loginEngineTxt">Đang kết nối...</span>
+      <span>Trường Đại học Ngoại thương · FTU</span>
       <span>Phiên đăng nhập an toàn</span>
     </div>
   </form>
 </section>
 
-<!-- MAIN APPLICATION -->
+<!-- STUDENT PORTAL -->
+<div id="studentView" class="hidden">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="crest" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 6h16M4 12h11M4 18h7"/>
+            <circle cx="18" cy="15" r="3"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Cổng Sinh viên · Phòng Quản lý chất lượng và Tuân thủ</div>
+          <div class="brand-sub">Tra cứu điểm · Nộp phúc khảo trực tuyến · Theo dõi kết quả &amp; Gửi phản ánh</div>
+        </div>
+      </div>
+      <div class="hdr-right">
+        <span class="pill-stat"><span class="dot"></span><span id="stuHeaderChip">Đang tải...</span></span>
+        <select id="stuDemoSwitch" class="hidden" aria-label="Đổi sinh viên mẫu" onchange="loadStudentPortal(this.value)">
+          <option value="2311110001">SV: Nguyễn Minh Anh (2311110001)</option>
+          <option value="2311110002">SV: Trần Đức Huy (2311110002)</option>
+          <option value="2311110003">SV: Lê Thảo Vy (2311110003)</option>
+        </select>
+        <button class="btn sm hidden" id="toStaffBtn" onclick="enterStaffView()">Sang Cổng Cán bộ</button>
+        <button class="btn sm hidden" id="stuLogoutBtn" onclick="doLogout()">Đăng xuất</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabbar" aria-label="Chức năng sinh viên">
+    <div class="tabbar-inner">
+      <button class="tab-btn active" data-stab="0" onclick="switchStuTab(0, this)">1. Bảng điểm &amp; Nộp phúc khảo</button>
+      <button class="tab-btn" data-stab="1" onclick="switchStuTab(1, this)">2. Đơn của tôi &amp; Văn bằng</button>
+      <button class="tab-btn" data-stab="2" onclick="switchStuTab(2, this)">3. Gửi phản ánh / Khiếu nại</button>
+    </div>
+  </nav>
+
+  <main class="main">
+    <!-- STU TAB 0 -->
+    <section class="panel active" id="stab0">
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">Hồ sơ sinh viên &amp; Bảng điểm học kỳ</div>
+          <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Quy tắc nộp phúc khảo: trong <b>5 ngày làm việc</b></span>
+        </div>
+        <div class="card-bd">
+          <div id="stuProfileBar"></div>
+          <div class="field" style="margin-top:10px;">
+            <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
+            <input type="text" id="stuAppealReason" value="Đề nghị rà soát lại điểm bài thi kết thúc học phần" maxlength="500">
+          </div>
+          <div id="stuScoreMsg"></div>
+          <div class="tbl-wrap" id="stuScoreBox"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STU TAB 1 -->
+    <section class="panel" id="stab1">
+      <div class="card">
+        <div class="card-hd"><div class="card-title">Đơn phúc khảo đã gửi &amp; Kết quả xử lý</div></div>
+        <div class="card-bd"><div class="tbl-wrap"><table id="stuAppealsTbl"></table></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hd"><div class="card-title">Văn bằng &amp; Chứng chỉ đã cấp</div></div>
+          <div class="card-bd"><div class="tbl-wrap"><table id="stuDiplomasTbl"></table></div></div>
+        </div>
+        <div class="card">
+          <div class="card-hd"><div class="card-title">Phản ánh / Khiếu nại đã gửi</div></div>
+          <div class="card-bd"><div class="tbl-wrap"><table id="stuComplaintsTbl"></table></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STU TAB 2 -->
+    <section class="panel" id="stab2">
+      <div class="card" style="max-width:720px;">
+        <div class="card-hd"><div class="card-title">Gửi phản ánh / Khiếu nại tới Phòng QLCL&amp;TT</div></div>
+        <div class="card-bd">
+          <div id="stuCompGateMsg"></div>
+          <form id="stuCompForm" onsubmit="submitStudentComplaint(event)">
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div class="field" style="margin:0;">
+                <label for="compCategory">Lĩnh vực phản ánh</label>
+                <select id="compCategory" style="width:100%;">
+                  <option value="academic">Học tập &amp; Khảo thí</option>
+                  <option value="tuition">Học phí &amp; Tài chính</option>
+                  <option value="conduct">Công tác sinh viên &amp; Kỷ luật</option>
+                  <option value="administrative">Thủ tục hành chính</option>
+                </select>
+              </div>
+              <div class="field" style="margin:0;">
+                <label for="compUnit">Đơn vị liên quan</label>
+                <select id="compUnit" style="width:100%;"></select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="compSummary">Nội dung chi tiết</label>
+              <textarea id="compSummary" rows="4" style="width:100%;" placeholder="Mô tả rõ sự việc, học phần hoặc quy trình cần Phòng xem xét..." required></textarea>
+            </div>
+            <div class="row" style="justify-content:space-between;">
+              <label class="row" style="cursor:pointer;"><input type="checkbox" id="compAnon"> <span>Gửi phản ánh ẩn danh</span></label>
+              <button type="submit" class="btn primary" id="compSubmitBtn">Gửi phản ánh</button>
+            </div>
+          </form>
+          <div id="stuCompMsg"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- STAFF / TEACHER PORTAL -->
 <div id="appView" class="hidden">
   <header class="topbar">
     <div class="topbar-inner">
@@ -1392,12 +1328,13 @@ INDEX_HTML = r"""<!DOCTYPE html>
         </div>
         <div>
           <div class="brand-title">Phòng Quản lý chất lượng và Tuân thủ · FTU</div>
-          <div class="brand-sub">Hệ thống hồ sơ tập trung 3NF — Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ</div>
+          <div class="brand-sub">Cổng Cán bộ &amp; Giảng viên — Kiểm định · Khảo thí · Pháp chế · Kiểm soát nội bộ</div>
         </div>
       </div>
       <div class="hdr-right">
-        <span class="pill-stat"><span class="dot" id="engineDot"></span><span id="engineBadge">Đang kết nối...</span></span>
+        <span class="pill-stat"><span class="dot" id="engineDot"></span><span id="engineBadge">Hệ thống trực tuyến</span></span>
         <span class="pill-stat warn" id="migBadge">20 bảng lõi</span>
+        <button class="btn sm hidden" id="toStudentBtn" onclick="enterStudentView()">Xem Cổng Sinh viên</button>
         <button class="btn sm danger" onclick="openResetModal()">Reset Demo</button>
         <span class="pill-stat hidden" id="userChip"></span>
         <button class="btn sm hidden" id="logoutBtn" onclick="doLogout()">Đăng xuất</button>
@@ -1405,10 +1342,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
     </div>
   </header>
 
-  <nav class="tabbar" aria-label="Chức năng chính">
+  <nav class="tabbar" aria-label="Chức năng cán bộ">
     <div class="tabbar-inner">
       <button class="tab-btn active" data-tab="0" onclick="switchTab(0, this)">1. Tổng quan</button>
-      <button class="tab-btn" data-tab="1" onclick="switchTab(1, this)">2. Phúc khảo điểm</button>
+      <button class="tab-btn" data-tab="1" onclick="switchTab(1, this)">2. Duyệt đơn phúc khảo</button>
       <button class="tab-btn" data-tab="2" onclick="switchTab(2, this)">3. Tra cứu &amp; Báo cáo (14)</button>
       <button class="tab-btn" data-tab="3" onclick="switchTab(3, this)">4. Mở rộng &amp; Kiểm tra (32)</button>
     </div>
@@ -1427,7 +1364,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="quick-bar">
         <div class="row">
           <b>Thao tác nhanh:</b>
-          <button class="btn sm primary" onclick="switchTab(1); quickLookup('2311110001');">Tra cứu SV &amp; Nộp phúc khảo</button>
+          <button class="btn sm primary" onclick="switchTab(1)">Duyệt đơn phúc khảo</button>
           <button class="btn sm" onclick="switchTab(2); runQuery('Q-05');">Xem đơn vị trễ hạn (Q-05)</button>
           <button class="btn sm" onclick="switchTab(2); runQuery('Q-03');">Tiêu chí thiếu minh chứng (Q-03)</button>
           <button class="btn sm ok" onclick="switchTab(3); runTests();">Chạy kiểm tra tự động (32 ca)</button>
@@ -1475,31 +1412,11 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </details>
     </section>
 
-    <!-- TAB 1: APPEALS -->
+    <!-- TAB 1: STAFF APPEALS APPROVAL & LOOKUP -->
     <section class="panel" id="tab1">
       <div class="card">
         <div class="card-hd">
-          <div class="card-title">1. Tra cứu sinh viên (Edusoft) &amp; Nộp đơn phúc khảo</div>
-          <div class="row">
-            <button class="btn sm" onclick="quickLookup('2311110001')">Nguyễn Minh Anh (2311110001)</button>
-            <button class="btn sm" onclick="quickLookup('2311110002')">Trần Đức Huy (2311110002)</button>
-            <button class="btn sm" onclick="quickLookup('GV-FTU-001')">GV-FTU-001</button>
-          </div>
-        </div>
-        <div class="card-bd">
-          <div class="row">
-            <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft / HRM..." style="width:250px;" onkeydown="if(event.key==='Enter') doLookup()">
-            <button class="btn primary" onclick="doLookup()">Tra cứu</button>
-            <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Quy tắc: nộp trong <b>5 ngày làm việc</b> từ ngày công bố điểm.</span>
-          </div>
-          <div id="lookupMsg"></div>
-          <div id="lookupResult"></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-hd">
-          <div class="card-title">2. Danh sách đơn phúc khảo &amp; Phê duyệt</div>
+          <div class="card-title">1. Hồ sơ phúc khảo sinh viên gửi lên &amp; Phê duyệt</div>
           <div class="seg" id="appealFilterSeg">
             <button class="active" onclick="setAppealFilter('all', this)">Tất cả</button>
             <button onclick="setAppealFilter('open', this)">Chờ xử lý</button>
@@ -1509,6 +1426,26 @@ INDEX_HTML = r"""<!DOCTYPE html>
         <div class="card-bd">
           <div id="appealMsg"></div>
           <div class="tbl-wrap"><table id="appealsTbl"></table></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">2. Tra cứu mã định danh sinh viên / giảng viên (Edusoft · HRM · AIS)</div>
+          <div class="row">
+            <button class="btn sm" onclick="quickLookup('2311110001')">SV 2311110001</button>
+            <button class="btn sm" onclick="quickLookup('2311110002')">SV 2311110002</button>
+            <button class="btn sm" onclick="quickLookup('GV-FTU-045')">GV-FTU-045</button>
+          </div>
+        </div>
+        <div class="card-bd">
+          <div class="row">
+            <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft / HRM..." style="width:250px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <button class="btn primary" onclick="doLookup()">Tra cứu</button>
+            <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Hạn nộp: <b>5 ngày làm việc</b>.</span>
+          </div>
+          <div id="lookupMsg"></div>
+          <div id="lookupResult"></div>
         </div>
       </div>
 
@@ -1574,7 +1511,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
             <button class="btn primary sm" id="migBtn" onclick="applyMigration()">Áp dụng mở rộng</button>
           </div>
           <div class="card-bd">
-            <p class="muted" style="margin-top:0;">Thêm an toàn bảng <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> mà không ảnh hưởng 13 truy vấn cũ.</p>
+            <p class="muted" style="margin-top:0;">Thêm an toàn bảng <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> (kích hoạt luôn mục Gửi phản ánh ở Cổng Sinh viên) mà không ảnh hưởng 13 truy vấn cũ.</p>
             <div id="migMsg"></div>
             <details class="box" style="margin:10px 0 0;">
               <summary><span>Xem nội dung SQL Migration</span></summary>
@@ -1635,9 +1572,14 @@ const TYPE_LABELS = {
 
 const state = {
   tab: 0,
+  stab: 0,
+  loginRole: "student",
   authRequired: false,
   authenticated: false,
+  role: "staff",
   username: "",
+  fullName: "",
+  studentCode: "2311110001",
   erdRaw: "",
   erdParsed: { tables: [], rels: [] },
   selectedErdTable: null,
@@ -1682,15 +1624,63 @@ async function API(url, opts = {}) {
   return data;
 }
 
-function showAuthScreen() {
-  document.getElementById("appView").classList.add("hidden");
-  document.getElementById("loginView").classList.remove("hidden");
-  setTimeout(() => document.getElementById("loginPass").focus(), 30);
+/* Split Login Role Switch */
+function setLoginRole(role) {
+  state.loginRole = role;
+  document.getElementById("roleStudentBtn").classList.toggle("active", role === "student");
+  document.getElementById("roleStaffBtn").classList.toggle("active", role === "staff");
+  const uInput = document.getElementById("loginUser");
+  const pInput = document.getElementById("loginPass");
+  const lbl = document.getElementById("loginUserLbl");
+  const hints = document.getElementById("studentLoginHints");
+  const btn = document.getElementById("loginBtn");
+  document.getElementById("loginErr").innerHTML = "";
+  pInput.value = "";
+  if (role === "student") {
+    lbl.textContent = "Mã sinh viên (Edusoft)";
+    uInput.value = "2311110001";
+    uInput.placeholder = "Nhập mã sinh viên (vd: 2311110001)";
+    pInput.placeholder = "Nhập mật khẩu sinh viên";
+    hints.classList.remove("hidden");
+    btn.textContent = "Đăng nhập Cổng Sinh viên";
+  } else {
+    lbl.textContent = "Tên đăng nhập";
+    uInput.value = "admin";
+    uInput.placeholder = "Nhập tài khoản cán bộ / giảng viên";
+    pInput.placeholder = "Nhập mật khẩu quản trị";
+    hints.classList.add("hidden");
+    btn.textContent = "Đăng nhập Cổng Cán bộ";
+  }
 }
 
-function showAppScreen() {
+function fillStudent(code) {
+  document.getElementById("loginUser").value = code;
+  document.getElementById("loginPass").focus();
+}
+
+function showAuthScreen() {
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("studentView").classList.add("hidden");
+  document.getElementById("loginView").classList.remove("hidden");
+  setLoginRole(state.loginRole || "student");
+}
+
+function enterStudentView() {
   document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("studentView").classList.remove("hidden");
+  document.getElementById("stuDemoSwitch").classList.toggle("hidden", state.authRequired);
+  document.getElementById("toStaffBtn").classList.toggle("hidden", state.authRequired);
+  document.getElementById("stuLogoutBtn").classList.toggle("hidden", !state.authRequired);
+  const code = state.authRequired ? state.studentCode : document.getElementById("stuDemoSwitch").value;
+  loadStudentPortal(code);
+}
+
+function enterStaffView() {
+  document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("studentView").classList.add("hidden");
   document.getElementById("appView").classList.remove("hidden");
+  document.getElementById("toStudentBtn").classList.toggle("hidden", state.authRequired);
   const uChip = document.getElementById("userChip");
   const lOut = document.getElementById("logoutBtn");
   if (state.authRequired) {
@@ -1701,6 +1691,9 @@ function showAppScreen() {
     uChip.classList.add("hidden");
     lOut.classList.add("hidden");
   }
+  loadOverview();
+  loadAppeals().catch(() => {});
+  loadQueriesList().catch(() => {});
 }
 
 async function submitLogin(ev) {
@@ -1715,15 +1708,19 @@ async function submitLogin(ev) {
     const d = await API("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, role: state.loginRole })
     });
     state.authenticated = true;
+    state.role = d.role || state.loginRole;
     state.username = d.username || username;
+    state.fullName = d.full_name || "";
+    state.studentCode = d.student_code || username;
     document.getElementById("loginPass").value = "";
-    showAppScreen();
-    await loadOverview();
-    loadAppeals().catch(() => {});
-    loadQueriesList().catch(() => {});
+    if (state.role === "student") {
+      enterStudentView();
+    } else {
+      enterStaffView();
+    }
     toast("Đăng nhập thành công.", "ok");
   } catch (e) {
     errBox.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
@@ -1739,6 +1736,109 @@ async function doLogout() {
   toast("Đã đăng xuất.", "info");
 }
 
+/* Student Portal Logic */
+function switchStuTab(idx, btn) {
+  state.stab = idx;
+  document.querySelectorAll('#studentView .tab-btn').forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  document.querySelectorAll('#studentView .panel').forEach(p => p.classList.remove("active"));
+  document.getElementById("stab" + idx).classList.add("active");
+}
+
+function stuQuerySuffix() {
+  return state.authRequired ? "" : ("?code=" + encodeURIComponent(state.studentCode));
+}
+
+async function loadStudentPortal(codeOpt) {
+  if (codeOpt) state.studentCode = codeOpt;
+  const url = state.authRequired ? "/api/student/me" : ("/api/student/me?code=" + encodeURIComponent(state.studentCode));
+  const d = await API(url);
+  state.studentCode = d.student_code || state.studentCode;
+  document.getElementById("stuHeaderChip").textContent = `${d.person.full_name} (${state.studentCode})`;
+
+  const chips = (d.identifiers || []).map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
+  document.getElementById("stuProfileBar").innerHTML = `
+    <div class="id-strip">
+      <div><b>${esc(d.person.full_name)}</b> · <span class="muted">${esc(d.person.email)}</span> · <span class="muted">Ngày sinh: ${esc(d.person.birth_date)}</span></div>
+      <div class="row">${chips}</div>
+    </div>`;
+
+  const scores = d.scores || [];
+  let sHtml = '<table><thead><tr><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn 5 ngày LV</th><th>Nộp phúc khảo</th></tr></thead><tbody>';
+  for (const s of scores) {
+    const badge = s.already_appealed
+      ? '<span class="tag forwarded">Đã nộp đơn</span>'
+      : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
+    const btn = s.already_appealed
+      ? '<span class="muted">Đã tiếp nhận</span>'
+      : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitStudentAppeal(${Number(s.score_id)})">${s.eligible ? "Nộp phúc khảo" : "Thử nộp quá hạn"}</button>`;
+    sHtml += `<tr><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
+  }
+  sHtml += "</tbody></table>";
+  document.getElementById("stuScoreBox").innerHTML = scores.length ? sHtml : '<div class="muted">Chưa có dữ liệu điểm thi.</div>';
+
+  renderTable(document.getElementById("stuAppealsTbl"), d.appeals || []);
+  renderTable(document.getElementById("stuDiplomasTbl"), d.diplomas || []);
+  renderTable(document.getElementById("stuComplaintsTbl"), d.complaints || []);
+
+  const unitSel = document.getElementById("compUnit");
+  unitSel.innerHTML = '<option value="">-- Không chọn cụ thể --</option>' + (d.units || []).map(u => `<option value="${Number(u.unit_id)}">${esc(u.unit_name)}</option>`).join("");
+
+  const gateMsg = document.getElementById("stuCompGateMsg");
+  const compBtn = document.getElementById("compSubmitBtn");
+  if (!d.migrated) {
+    gateMsg.innerHTML = '<div class="callout warn">Mục Tiếp công dân &amp; Khiếu nại (Mảng 5) đang ở trạng thái chờ Phòng QLCL&amp;TT kích hoạt (Tab 4 ở Cổng Cán bộ).</div>';
+    compBtn.disabled = true;
+  } else {
+    gateMsg.innerHTML = "";
+    compBtn.disabled = false;
+  }
+}
+
+async function submitStudentAppeal(scoreId) {
+  const msg = document.getElementById("stuScoreMsg");
+  const reason = (document.getElementById("stuAppealReason").value || "").trim() || "Đề nghị phúc khảo điểm bài thi kết thúc học phần";
+  msg.innerHTML = "";
+  try {
+    const res = await API("/api/student/appeals" + stuQuerySuffix(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ score_id: scoreId, reason, submitted_date: "2026-12-26" })
+    });
+    msg.innerHTML = `<div class="callout ok">Đã gửi đơn phúc khảo #${res.request_id} thành công! Chuyển sang tab <b>Đơn của tôi</b> để theo dõi kết quả.</div>`;
+    toast(`Đã nộp đơn phúc khảo #${res.request_id}`, "ok");
+    await loadStudentPortal();
+  } catch (e) {
+    msg.innerHTML = `<div class="callout err"><b>Không thể nộp đơn:</b> ${esc(e.message)}</div>`;
+  }
+}
+
+async function submitStudentComplaint(ev) {
+  ev.preventDefault();
+  const msg = document.getElementById("stuCompMsg");
+  const unitRaw = document.getElementById("compUnit").value;
+  msg.innerHTML = "";
+  try {
+    const res = await API("/api/student/complaints" + stuQuerySuffix(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category: document.getElementById("compCategory").value,
+        accused_unit_id: unitRaw ? Number(unitRaw) : null,
+        is_anonymous: document.getElementById("compAnon").checked,
+        summary: document.getElementById("compSummary").value.trim()
+      })
+    });
+    document.getElementById("compSummary").value = "";
+    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận phản ánh #${res.request_id}.</div>`;
+    toast("Đã gửi phản ánh tới Phòng QLCL&TT.", "ok");
+    await loadStudentPortal();
+  } catch (e) {
+    msg.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
+  }
+}
+
+/* Staff SQL & Table Helpers */
 function highlightSql(sqlText) {
   let s = String(sqlText || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const tokens = [];
@@ -1788,13 +1888,13 @@ function renderTable(el, rows, extraFormatter) {
 
 function switchTab(idx, btn) {
   state.tab = idx;
-  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  const tBtn = btn || document.querySelector(`.tab-btn[data-tab="${idx}"]`);
+  document.querySelectorAll("#appView .tab-btn").forEach(b => b.classList.remove("active"));
+  const tBtn = btn || document.querySelector(`#appView .tab-btn[data-tab="${idx}"]`);
   if (tBtn) tBtn.classList.add("active");
-  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll("#appView .panel").forEach(p => p.classList.remove("active"));
   document.getElementById("tab" + idx).classList.add("active");
   if (idx === 0) loadOverview();
-  if (idx === 1) { doLookup(); loadAppeals(); loadAudit(); }
+  if (idx === 1) { loadAppeals(); doLookup(); loadAudit(); }
   if (idx === 2) loadQueriesList();
   if (idx === 3) loadMigrationView();
 }
@@ -1802,7 +1902,6 @@ function switchTab(idx, btn) {
 async function loadHealth() {
   const h = await API("/api/health");
   document.getElementById("engineBadge").textContent = "Hệ thống trực tuyến";
-  document.getElementById("loginEngineTxt").textContent = "Trường Đại học Ngoại thương · FTU";
   const mb = document.getElementById("migBadge");
   const dot = document.getElementById("engineDot");
   if (h.migrated) {
@@ -1838,8 +1937,7 @@ function renderDistBars(containerId, rows, labelMap, useStatusColor) {
 
 async function loadOverview() {
   await loadHealth();
-  const { data: ov } = await API_RAW("/api/overview");
-
+  const ov = await API("/api/overview");
   const kpis = [
     ["Bảng dữ liệu 3NF", ov.table_count, ov.table_count >= 21 ? "Đã gồm Mảng 5" : "20 bảng lõi", false],
     ["Tổng hồ sơ", ov.request_count, "Liên thông qua fact_request", false],
@@ -1948,7 +2046,7 @@ function downloadErd() {
   URL.revokeObjectURL(a.href);
 }
 
-/* Tab 1: Appeals */
+/* Staff Appeals & Lookup */
 function quickLookup(code) {
   document.getElementById("lookupCode").value = code;
   doLookup();
@@ -2107,7 +2205,7 @@ async function runQuery(code) {
   document.getElementById("qErr").innerHTML = "";
   document.getElementById("qRowFilter").value = "";
   try {
-    const { data: d } = await API_RAW("/api/queries/" + encodeURIComponent(code));
+    const d = await API("/api/queries/" + encodeURIComponent(code));
     state.activeQueryData = d;
     document.getElementById("qTitle").textContent = `${d.code} — ${d.title}`;
     document.getElementById("qMeta").textContent = `${d.row_count} dòng kết quả · ${d.elapsed_ms} ms`;
@@ -2207,22 +2305,25 @@ async function confirmResetDb() {
   toast("Đã khôi phục CSDL demo sạch ban đầu.", "ok");
 }
 
-/* Boot: check /api/auth/me first */
+/* Boot: check /api/auth/me */
 async function boot() {
-  try { await loadHealth(); } catch (_) {}
   try {
     const me = await API("/api/auth/me");
     state.authRequired = !!me.auth_required;
     state.authenticated = !!me.authenticated;
+    state.role = me.role || "staff";
     state.username = me.username || "";
+    state.fullName = me.full_name || "";
+    state.studentCode = me.student_code || "2311110001";
     if (state.authRequired && !state.authenticated) {
       showAuthScreen();
       return;
     }
-    showAppScreen();
-    await loadOverview();
-    loadAppeals().catch(() => {});
-    loadQueriesList().catch(() => {});
+    if (state.role === "student") {
+      enterStudentView();
+    } else {
+      enterStaffView();
+    }
   } catch (e) {
     showAuthScreen();
   }
@@ -2611,7 +2712,110 @@ def make_handler(db_path: Path):
                     if path == "/api/auth/me":
                         return self._send_json(
                             200,
-                            {"authenticated": True, "username": "local", "auth_required": False},
+                            {
+                                "authenticated": True,
+                                "username": "local",
+                                "role": "staff",
+                                "person_id": None,
+                                "full_name": "Cán bộ / Giảng viên",
+                                "student_code": None,
+                                "auth_required": False,
+                            },
+                            req_id,
+                        )
+
+                    if path == "/api/student/me":
+                        code = (qs.get("code", ["2311110001"])[0] or "2311110001").strip()
+                        if not LOOKUP_CODE_RE.match(code):
+                            return self._send_json(400, {"error": "Mã sinh viên không hợp lệ."}, req_id)
+                        person = conn.execute(
+                            """SELECT p.* FROM core_person p
+                               JOIN core_identifier i ON i.person_id = p.person_id
+                               WHERE p.person_role = 'student' AND i.external_code = ? LIMIT 1""",
+                            (code,),
+                        ).fetchone()
+                        if not person:
+                            return self._send_json(404, {"error": f"Không tìm thấy sinh viên mã '{code}'."}, req_id)
+                        pid = person["person_id"]
+                        mig = is_migrated(conn)
+                        idents = rows_to_dicts(
+                            conn.execute("SELECT system_name, external_code FROM core_identifier WHERE person_id = ? ORDER BY system_name", (pid,)).fetchall()
+                        )
+                        scores_raw = conn.execute(
+                            """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
+                                      s.original_grade, s.published_at,
+                                      EXISTS(SELECT 1 FROM qc_grade_appeal a WHERE a.score_id = s.score_id) AS already_appealed
+                               FROM ug_exam_score s
+                               JOIN ug_class_section cs ON cs.section_id = s.section_id
+                               JOIN ug_course c ON c.course_id = cs.course_id
+                               WHERE s.student_id = ?
+                               ORDER BY s.published_at DESC""",
+                            (pid,),
+                        ).fetchall()
+                        ref_dt = dt.date.fromisoformat(REFERENCE_DATE)
+                        scores = []
+                        for r in scores_raw:
+                            d = dict(r)
+                            pub = dt.date.fromisoformat(d["published_at"])
+                            deadline = add_working_days(pub, 5)
+                            d["eligible"] = ref_dt <= deadline
+                            d["deadline"] = deadline.isoformat()
+                            d["already_appealed"] = bool(d["already_appealed"])
+                            scores.append(d)
+                        appeals = rows_to_dicts(
+                            conn.execute(
+                                """SELECT r.request_id, a.appeal_id, c.course_code, c.course_name,
+                                          s.original_grade, a.regraded_score, a.reason, a.submitted_date, r.status,
+                                          (SELECT ap.comment FROM core_approval ap WHERE ap.request_id = r.request_id ORDER BY ap.approval_id DESC LIMIT 1) AS review_note
+                                   FROM qc_grade_appeal a
+                                   JOIN fact_request r ON r.request_id = a.request_id
+                                   JOIN ug_exam_score s ON s.score_id = a.score_id
+                                   JOIN ug_class_section cs ON cs.section_id = s.section_id
+                                   JOIN ug_course c ON c.course_id = cs.course_id
+                                   WHERE r.person_id = ?
+                                   ORDER BY r.request_id DESC""",
+                                (pid,),
+                            ).fetchall()
+                        )
+                        diplomas = rows_to_dicts(
+                            conn.execute(
+                                """SELECT d.diploma_id, d.serial_no, d.grad_year, d.degree_type,
+                                          pr.program_code, pr.program_name
+                                   FROM ug_diploma d
+                                   JOIN ug_program pr ON pr.program_id = d.program_id
+                                   WHERE d.student_id = ?
+                                   ORDER BY d.grad_year DESC""",
+                                (pid,),
+                            ).fetchall()
+                        )
+                        complaints = []
+                        if mig:
+                            complaints = rows_to_dicts(
+                                conn.execute(
+                                    """SELECT r.request_id, cp.complaint_id, cp.category, cp.is_anonymous,
+                                              u.unit_name AS accused_unit, cp.summary, cp.resolution_due, r.status
+                                       FROM qc_complaint cp
+                                       JOIN fact_request r ON r.request_id = cp.request_id
+                                       LEFT JOIN core_unit u ON u.unit_id = cp.accused_unit_id
+                                       WHERE r.person_id = ?
+                                       ORDER BY r.request_id DESC""",
+                                    (pid,),
+                                ).fetchall()
+                            )
+                        units = rows_to_dicts(conn.execute("SELECT unit_id, unit_code, unit_name FROM core_unit ORDER BY unit_id").fetchall())
+                        return self._send_json(
+                            200,
+                            {
+                                "person": dict(person),
+                                "student_code": code,
+                                "identifiers": idents,
+                                "scores": scores,
+                                "appeals": appeals,
+                                "diplomas": diplomas,
+                                "complaints": complaints,
+                                "units": units,
+                                "migrated": mig,
+                            },
                             req_id,
                         )
 
@@ -2793,6 +2997,100 @@ def make_handler(db_path: Path):
 
                 conn = get_conn(db_path)
                 try:
+                    if path == "/api/student/appeals":
+                        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                        code = (qs.get("code", ["2311110001"])[0] or "2311110001").strip()
+                        if not LOOKUP_CODE_RE.match(code):
+                            raise BadRequestError("Mã sinh viên không hợp lệ.")
+                        person = conn.execute(
+                            """SELECT p.person_id FROM core_person p
+                               JOIN core_identifier i ON i.person_id = p.person_id
+                               WHERE p.person_role = 'student' AND i.external_code = ? LIMIT 1""",
+                            (code,),
+                        ).fetchone()
+                        if not person:
+                            return self._send_json(404, {"error": f"Không tìm thấy sinh viên mã '{code}'."}, req_id)
+                        extra_keys = set(data.keys()) - {"score_id", "reason", "submitted_date"}
+                        if extra_keys:
+                            raise BadRequestError(f"Trường không hợp lệ: {', '.join(sorted(extra_keys))}")
+                        score_id = _parse_pos_int(data.get("score_id"), "score_id")
+                        reason = _clean_text(data.get("reason", "Đề nghị phúc khảo điểm thi"), "reason", 500)
+                        sub_date = str(data.get("submitted_date", REFERENCE_DATE)).strip()
+                        try:
+                            dt.date.fromisoformat(sub_date)
+                        except ValueError as exc:
+                            raise BadRequestError("submitted_date phải đúng định dạng YYYY-MM-DD.") from exc
+                        sc = conn.execute(
+                            """SELECT s.student_id, cs.term FROM ug_exam_score s
+                               JOIN ug_class_section cs ON cs.section_id = s.section_id
+                               WHERE s.score_id = ?""",
+                            (score_id,),
+                        ).fetchone()
+                        if not sc:
+                            return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"}, req_id)
+                        if sc["student_id"] != person["person_id"]:
+                            return self._send_json(403, {"error": "Bạn chỉ có thể nộp phúc khảo cho điểm thi của chính mình."}, req_id)
+                        sql_preview = (
+                            f"INSERT INTO fact_request(...) VALUES ({sc['student_id']}, 1, 8, '{sc['term']}', 'grade_appeal', 'received');\n"
+                            f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (last_insert_rowid(), {score_id}, ..., '{sub_date}');"
+                        )
+                        try:
+                            cur = conn.execute(
+                                "INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status) VALUES (?, 1, 8, ?, 'grade_appeal', 'received')",
+                                (sc["student_id"], sc["term"]),
+                            )
+                            rid = cur.lastrowid
+                            cur2 = conn.execute(
+                                "INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (?, ?, ?, ?)",
+                                (rid, score_id, reason, sub_date),
+                            )
+                            conn.commit()
+                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid}, req_id)
+                        except sqlite3.IntegrityError as e:
+                            conn.rollback()
+                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
+
+                    if path == "/api/student/complaints":
+                        if not is_migrated(conn):
+                            return self._send_json(400, {"error": "Chức năng phản ánh (Mảng 5) chưa được kích hoạt bởi Phòng QLCL&TT."}, req_id)
+                        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                        code = (qs.get("code", ["2311110001"])[0] or "2311110001").strip()
+                        person = conn.execute(
+                            """SELECT p.person_id FROM core_person p
+                               JOIN core_identifier i ON i.person_id = p.person_id
+                               WHERE p.person_role = 'student' AND i.external_code = ? LIMIT 1""",
+                            (code,),
+                        ).fetchone()
+                        if not person:
+                            return self._send_json(404, {"error": f"Không tìm thấy sinh viên mã '{code}'."}, req_id)
+                        extra_keys = set(data.keys()) - {"category", "accused_unit_id", "is_anonymous", "summary"}
+                        if extra_keys:
+                            raise BadRequestError(f"Trường không hợp lệ: {', '.join(sorted(extra_keys))}")
+                        cat = str(data.get("category", "academic")).strip()
+                        if cat not in {"academic", "tuition", "conduct", "administrative"}:
+                            raise BadRequestError("category không hợp lệ.")
+                        unit_val = data.get("accused_unit_id")
+                        accused_uid = _parse_pos_int(unit_val, "accused_unit_id") if unit_val is not None else None
+                        anon = 1 if bool(data.get("is_anonymous", False)) else 0
+                        summary = _clean_text(str(data.get("summary", "")), "summary", 500)
+                        if len(summary) < 5:
+                            raise BadRequestError("summary phải dài ít nhất 5 ký tự.")
+                        try:
+                            cur = conn.execute(
+                                "INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status, retention_years) VALUES (?, 1, 8, '20261', 'complaint', 'received', 10)",
+                                (person["person_id"],),
+                            )
+                            rid = cur.lastrowid
+                            cur2 = conn.execute(
+                                "INSERT INTO qc_complaint(request_id, category, is_anonymous, accused_unit_id, summary, resolution_due) VALUES (?, ?, ?, ?, ?, '2027-01-10')",
+                                (rid, cat, anon, accused_uid, summary),
+                            )
+                            conn.commit()
+                            return self._send_json(200, {"request_id": rid, "complaint_id": cur2.lastrowid}, req_id)
+                        except sqlite3.IntegrityError as e:
+                            conn.rollback()
+                            return self._send_json(400, {"error": str(e)}, req_id)
+
                     if path == "/api/appeals":
                         extra_keys = set(data.keys()) - {"score_id", "reason", "submitted_date"}
                         if extra_keys:

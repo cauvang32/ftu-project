@@ -68,6 +68,7 @@ _AUTH_REQ_ENV = os.environ.get("AUTH_REQUIRED", "").strip().lower()
 AUTH_REQUIRED = (_AUTH_REQ_ENV in {"1", "true", "yes", "on"}) if _AUTH_REQ_ENV else (ENV_MODE == "production")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip() or "admin"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+STUDENT_DEMO_PASSWORD = os.environ.get("STUDENT_DEMO_PASSWORD", "ftu12345").strip()
 SESSION_TTL_SEC = max(300, int(os.environ.get("SESSION_TTL_SEC", "43200")))
 SESSION_COOKIE_NAME = "ftu_qc_session"
 ENABLE_DOCS = os.environ.get("ENABLE_DOCS", "true").lower() != "false"
@@ -95,6 +96,7 @@ PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc
 
 ALLOWED_METHODS = {"GET", "HEAD", "POST", "OPTIONS"}
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/me", "/api/auth/login", "/api/auth/logout"}
+STUDENT_API_PATHS = {"/api/student/me", "/api/student/appeals", "/api/student/complaints"}
 
 # Structured JSON logger (ISO/IEC 27001 A.8.15)
 logger = logging.getLogger("ftu_qc.security")
@@ -247,7 +249,7 @@ class RedisResponseCache:
 
 
 class SessionManager:
-    """Signed HttpOnly session store (Redis-backed with bounded in-memory fallback)."""
+    """Role-aware signed HttpOnly session store (Redis-backed with bounded in-memory fallback)."""
 
     def __init__(self, secret_key: str, ttl_sec: int = 43200, redis_client: Any = None, max_mem: int = 5000):
         self._secret = secret_key.encode("utf-8")
@@ -260,12 +262,29 @@ class SessionManager:
     def _sign(self, sid: str) -> str:
         return hmac.new(self._secret, sid.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
-    def create(self, username: str) -> str:
+    def create(
+        self,
+        username: str,
+        role: str = "staff",
+        person_id: Optional[int] = None,
+        full_name: str = "",
+        student_code: Optional[str] = None,
+    ) -> str:
         sid = secrets.token_urlsafe(24)
         token = f"{sid}.{self._sign(sid)}"
+        payload = json.dumps(
+            {
+                "username": username,
+                "role": role,
+                "person_id": person_id,
+                "full_name": full_name,
+                "student_code": student_code,
+            },
+            ensure_ascii=False,
+        )
         if self._redis is not None:
             try:
-                self._redis.setex(f"ftu_qc:sess:{sid}", self.ttl_sec, username)
+                self._redis.setex(f"ftu_qc:sess:{sid}", self.ttl_sec, payload)
                 return token
             except RedisError:
                 pass
@@ -278,30 +297,50 @@ class SessionManager:
                 if len(self._mem) >= self._max_mem:
                     oldest = min(self._mem, key=lambda k: self._mem[k][1])
                     del self._mem[oldest]
-            self._mem[sid] = (username, now + self.ttl_sec)
+            self._mem[sid] = (payload, now + self.ttl_sec)
         return token
 
-    def verify(self, token: str) -> Optional[str]:
+    def verify_session(self, token: str) -> Optional[dict[str, Any]]:
         if not token or "." not in token:
             return None
         sid, sig = token.split(".", 1)
         if not sid or not hmac.compare_digest(self._sign(sid), sig):
             return None
+        raw: Optional[str] = None
         if self._redis is not None:
             try:
                 val = self._redis.get(f"ftu_qc:sess:{sid}")
-                return str(val) if val else None
+                raw = str(val) if val else None
             except RedisError:
-                pass
-        with self._lock:
-            item = self._mem.get(sid)
-            if not item:
-                return None
-            user, exp = item
-            if exp <= time.time():
-                del self._mem[sid]
-                return None
-            return user
+                raw = None
+        if raw is None and self._redis is None:
+            with self._lock:
+                item = self._mem.get(sid)
+                if not item:
+                    return None
+                val, exp = item
+                if exp <= time.time():
+                    del self._mem[sid]
+                    return None
+                raw = val
+        elif raw is None:
+            with self._lock:
+                item = self._mem.get(sid)
+                if item and item[1] > time.time():
+                    raw = item[0]
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("username"):
+                return parsed
+        except (ValueError, TypeError):
+            pass
+        return {"username": raw, "role": "staff", "person_id": None, "full_name": "", "student_code": None}
+
+    def verify(self, token: str) -> Optional[str]:
+        sess = self.verify_session(token)
+        return str(sess["username"]) if sess else None
 
     def revoke(self, token: str) -> None:
         if not token or "." not in token:
@@ -373,6 +412,7 @@ class LoginRequest(BaseModel):
 
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
+    role: str = Field(default="staff", pattern="^(staff|student)$")
 
 
 def _clean_text(val: str, field_name: str, max_len: int = 500) -> str:
@@ -404,6 +444,20 @@ class AppealCreate(BaseModel):
         except ValueError as exc:
             raise ValueError("submitted_date phải đúng định dạng YYYY-MM-DD") from exc
         return v
+
+
+class StudentComplaintCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str = Field(default="academic", pattern="^(academic|tuition|conduct|administrative)$")
+    accused_unit_id: Optional[int] = Field(default=None, ge=1, le=1000)
+    is_anonymous: bool = Field(default=False)
+    summary: str = Field(min_length=5, max_length=500)
+
+    @field_validator("summary")
+    @classmethod
+    def validate_summary(cls, v: str) -> str:
+        return _clean_text(v, "summary", 500)
 
 
 class ApproveRequest(BaseModel):
@@ -630,15 +684,24 @@ async def iso_security_middleware(request: Request, call_next):
                 emit_log("WARNING", "unsupported_media_type", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=415)
                 return resp
 
+    request.state.session = SESSIONS.verify_session(request.cookies.get(SESSION_COOKIE_NAME, "")) if AUTH_REQUIRED else None
     if AUTH_REQUIRED and path.startswith("/api/") and path not in PUBLIC_API_PATHS:
-        sess_user = SESSIONS.verify(request.cookies.get(SESSION_COOKIE_NAME, ""))
-        if not sess_user:
+        sess = request.state.session
+        if not sess:
             resp = JSONResponse(
                 status_code=401,
                 content={"error": "Vui lòng đăng nhập để tiếp tục", "code": "AUTH_REQUIRED", "request_id": req_id},
             )
             _attach_security_headers(resp, request, req_id, trusted_proxy)
             emit_log("WARNING", "auth_required", request_id=req_id, client_ip=ip, method=request.method, path=path, status_code=401)
+            return resp
+        if sess.get("role") == "student" and path not in STUDENT_API_PATHS:
+            resp = JSONResponse(
+                status_code=403,
+                content={"error": "Chức năng này chỉ dành cho Cán bộ / Giảng viên", "request_id": req_id},
+            )
+            _attach_security_headers(resp, request, req_id, trusted_proxy)
+            emit_log("WARNING", "rbac_forbidden", request_id=req_id, client_ip=ip, method=request.method, path=path, role="student", status_code=403)
             return resp
 
     try:
@@ -738,11 +801,25 @@ def root():
 
 @app.get("/api/auth/me")
 def auth_me(request: Request):
-    user = SESSIONS.verify(request.cookies.get(SESSION_COOKIE_NAME, "")) if AUTH_REQUIRED else ADMIN_USERNAME
+    if AUTH_REQUIRED:
+        sess = SESSIONS.verify_session(request.cookies.get(SESSION_COOKIE_NAME, ""))
+        return {
+            "authenticated": bool(sess),
+            "username": sess["username"] if sess else None,
+            "role": sess.get("role") if sess else None,
+            "person_id": sess.get("person_id") if sess else None,
+            "full_name": sess.get("full_name") if sess else None,
+            "student_code": sess.get("student_code") if sess else None,
+            "auth_required": True,
+        }
     return {
-        "authenticated": bool(user) if AUTH_REQUIRED else True,
-        "username": user,
-        "auth_required": AUTH_REQUIRED,
+        "authenticated": True,
+        "username": ADMIN_USERNAME,
+        "role": "staff",
+        "person_id": None,
+        "full_name": "Cán bộ / Giảng viên",
+        "student_code": None,
+        "auth_required": False,
     }
 
 
@@ -754,14 +831,56 @@ def auth_login(body: LoginRequest, request: Request):
         emit_log("WARNING", "login_rate_limited", request_id=req_id, client_ip=ip)
         return JSONResponse(status_code=429, content={"error": "Quá nhiều lần thử đăng nhập, vui lòng đợi 1 phút", "request_id": req_id})
 
-    user_ok = hmac.compare_digest(body.username.strip().encode("utf-8"), ADMIN_USERNAME.encode("utf-8"))
-    pass_ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(body.password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
-    if not (user_ok and pass_ok):
-        emit_log("WARNING", "login_failed", request_id=req_id, client_ip=ip, username=body.username.strip()[:32])
-        return JSONResponse(status_code=401, content={"error": "Sai tên đăng nhập hoặc mật khẩu", "request_id": req_id})
+    ident = body.username.strip()
+    if body.role == "student":
+        pass_ok = bool(STUDENT_DEMO_PASSWORD) and hmac.compare_digest(body.password.encode("utf-8"), STUDENT_DEMO_PASSWORD.encode("utf-8"))
+        student_row = None
+        if LOOKUP_CODE_RE.match(ident) or ("@" in ident and len(ident) <= 64):
+            with get_conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """SELECT p.person_id, p.full_name,
+                              COALESCE((SELECT external_code FROM core_identifier
+                                        WHERE person_id = p.person_id AND system_name = 'Edusoft' LIMIT 1), i.external_code) AS student_code
+                       FROM core_person p
+                       LEFT JOIN core_identifier i ON i.person_id = p.person_id
+                       WHERE p.person_role = 'student'
+                         AND (i.external_code = %s OR LOWER(p.email) = LOWER(%s))
+                       ORDER BY CASE WHEN i.system_name = 'Edusoft' THEN 0 ELSE 1 END
+                       LIMIT 1""",
+                    (ident, ident),
+                )
+                student_row = cur.fetchone()
+        if not (pass_ok and student_row):
+            emit_log("WARNING", "login_failed", request_id=req_id, client_ip=ip, role="student", username=ident[:32])
+            return JSONResponse(status_code=401, content={"error": "Sai mã sinh viên hoặc mật khẩu", "request_id": req_id})
+        pid, full_name, student_code = student_row
+        uname = student_code or ident
+        token = SESSIONS.create(uname, role="student", person_id=pid, full_name=full_name, student_code=uname)
+        payload = {
+            "authenticated": True,
+            "username": uname,
+            "role": "student",
+            "person_id": pid,
+            "full_name": full_name,
+            "student_code": uname,
+        }
+    else:
+        user_ok = hmac.compare_digest(ident.encode("utf-8"), ADMIN_USERNAME.encode("utf-8"))
+        pass_ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(body.password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
+        if not (user_ok and pass_ok):
+            emit_log("WARNING", "login_failed", request_id=req_id, client_ip=ip, role="staff", username=ident[:32])
+            return JSONResponse(status_code=401, content={"error": "Sai tên đăng nhập hoặc mật khẩu", "request_id": req_id})
+        token = SESSIONS.create(ADMIN_USERNAME, role="staff", full_name="Cán bộ / Giảng viên")
+        payload = {
+            "authenticated": True,
+            "username": ADMIN_USERNAME,
+            "role": "staff",
+            "person_id": None,
+            "full_name": "Cán bộ / Giảng viên",
+            "student_code": None,
+        }
 
-    token = SESSIONS.create(ADMIN_USERNAME)
-    resp = JSONResponse({"authenticated": True, "username": ADMIN_USERNAME})
+    resp = JSONResponse(payload)
     is_https = (request.url.scheme == "https") or (trusted_proxy and request.headers.get("x-forwarded-proto", "").lower() == "https")
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -772,7 +891,7 @@ def auth_login(body: LoginRequest, request: Request):
         secure=is_https,
         path="/",
     )
-    emit_log("INFO", "login_success", request_id=req_id, client_ip=ip, username=ADMIN_USERNAME)
+    emit_log("INFO", "login_success", request_id=req_id, client_ip=ip, role=body.role, username=payload["username"])
     return resp
 
 
@@ -938,6 +1057,174 @@ def lookup(code: str = Query(min_length=1, max_length=64)):
             s["deadline"] = deadline.isoformat()
             s["already_appealed"] = bool(s["already_appealed"])
         return {"person": person, "identifiers": idents, "scores": scores}
+
+
+def _resolve_student(cur, request: Request, code_opt: Optional[str] = None) -> tuple[dict, str]:
+    sess = getattr(request.state, "session", None)
+    if sess and sess.get("role") == "student" and sess.get("person_id"):
+        cur.execute("SELECT * FROM core_person WHERE person_id = %s AND person_role = 'student'", (sess["person_id"],))
+        rows = fetch_dicts(cur)
+        if not rows:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ sinh viên.")
+        return rows[0], str(sess.get("student_code") or "")
+    code = (code_opt or "2311110001").strip()
+    if not LOOKUP_CODE_RE.match(code):
+        raise HTTPException(status_code=400, detail="Mã sinh viên không hợp lệ.")
+    cur.execute(
+        """SELECT p.* FROM core_person p
+           JOIN core_identifier i ON i.person_id = p.person_id
+           WHERE p.person_role = 'student' AND i.external_code = %s LIMIT 1""",
+        (code,),
+    )
+    rows = fetch_dicts(cur)
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy sinh viên mã '{code}'.")
+    return rows[0], code
+
+
+@app.get("/api/student/me")
+def student_portal_me(request: Request, code: Optional[str] = Query(default=None, max_length=64)):
+    with get_conn() as conn, conn.cursor() as cur:
+        person, resolved_code = _resolve_student(cur, request, code)
+        pid = person["person_id"]
+        mig = is_migrated(conn)
+        cur.execute("SELECT system_name, external_code FROM core_identifier WHERE person_id = %s ORDER BY system_name", (pid,))
+        idents = fetch_dicts(cur)
+        cur.execute(
+            """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
+                      s.original_grade, s.published_at,
+                      EXISTS(SELECT 1 FROM qc_grade_appeal a WHERE a.score_id = s.score_id) AS already_appealed
+               FROM ug_exam_score s
+               JOIN ug_class_section cs ON cs.section_id = s.section_id
+               JOIN ug_course c ON c.course_id = cs.course_id
+               WHERE s.student_id = %s
+               ORDER BY s.published_at DESC""",
+            (pid,),
+        )
+        scores = fetch_dicts(cur)
+        for s in scores:
+            pub = dt.date.fromisoformat(s["published_at"])
+            deadline = add_working_days(pub, 5)
+            s["eligible"] = REFERENCE_DATE <= deadline
+            s["deadline"] = deadline.isoformat()
+            s["already_appealed"] = bool(s["already_appealed"])
+        cur.execute(
+            """SELECT r.request_id, a.appeal_id, c.course_code, c.course_name,
+                      s.original_grade, a.regraded_score, a.reason, a.submitted_date, r.status,
+                      (SELECT ap.comment FROM core_approval ap WHERE ap.request_id = r.request_id ORDER BY ap.approval_id DESC LIMIT 1) AS review_note
+               FROM qc_grade_appeal a
+               JOIN fact_request r ON r.request_id = a.request_id
+               JOIN ug_exam_score s ON s.score_id = a.score_id
+               JOIN ug_class_section cs ON cs.section_id = s.section_id
+               JOIN ug_course c ON c.course_id = cs.course_id
+               WHERE r.person_id = %s
+               ORDER BY r.request_id DESC""",
+            (pid,),
+        )
+        appeals = fetch_dicts(cur)
+        cur.execute(
+            """SELECT d.diploma_id, d.serial_no, d.grad_year, d.degree_type,
+                      pr.program_code, pr.program_name
+               FROM ug_diploma d
+               JOIN ug_program pr ON pr.program_id = d.program_id
+               WHERE d.student_id = %s
+               ORDER BY d.grad_year DESC""",
+            (pid,),
+        )
+        diplomas = fetch_dicts(cur)
+        complaints = []
+        if mig:
+            cur.execute(
+                """SELECT r.request_id, cp.complaint_id, cp.category, cp.is_anonymous,
+                          u.unit_name AS accused_unit, cp.summary, cp.resolution_due, r.status
+                   FROM qc_complaint cp
+                   JOIN fact_request r ON r.request_id = cp.request_id
+                   LEFT JOIN core_unit u ON u.unit_id = cp.accused_unit_id
+                   WHERE r.person_id = %s
+                   ORDER BY r.request_id DESC""",
+                (pid,),
+            )
+            complaints = fetch_dicts(cur)
+        cur.execute("SELECT unit_id, unit_code, unit_name FROM core_unit ORDER BY unit_id")
+        units = fetch_dicts(cur)
+        return {
+            "person": person,
+            "student_code": resolved_code,
+            "identifiers": idents,
+            "scores": scores,
+            "appeals": appeals,
+            "diplomas": diplomas,
+            "complaints": complaints,
+            "units": units,
+            "migrated": mig,
+        }
+
+
+@app.post("/api/student/appeals")
+def student_create_appeal(body: AppealCreate, request: Request, code: Optional[str] = Query(default=None, max_length=64)):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
+    with get_conn() as conn, conn.cursor() as cur:
+        person, _ = _resolve_student(cur, request, code)
+        cur.execute(
+            """SELECT s.student_id, cs.term FROM ug_exam_score s
+               JOIN ug_class_section cs ON cs.section_id = s.section_id
+               WHERE s.score_id = %s""",
+            (body.score_id,),
+        )
+        sc = cur.fetchone()
+        if not sc:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy score_id={body.score_id}")
+        student_id, term = sc
+        if student_id != person["person_id"]:
+            raise HTTPException(status_code=403, detail="Bạn chỉ có thể nộp phúc khảo cho điểm thi của chính mình.")
+        sql_preview = (
+            f"INSERT INTO fact_request(...) VALUES ({student_id}, 1, 8, '{term}', 'grade_appeal', 'received') RETURNING request_id;\n"
+            f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (<id>, {body.score_id}, ..., '{body.submitted_date}');"
+        )
+        try:
+            cur.execute(
+                "INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status) VALUES (%s, 1, 8, %s, 'grade_appeal', 'received') RETURNING request_id",
+                (student_id, term),
+            )
+            rid = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (%s, %s, %s, %s) RETURNING appeal_id",
+                (rid, body.score_id, body.reason, body.submitted_date),
+            )
+            aid = cur.fetchone()[0]
+            conn.commit()
+            CACHE.invalidate()
+            return {"request_id": rid, "appeal_id": aid}
+        except psycopg.Error as e:
+            conn.rollback()
+            return _db_error_response(e, req_id, sql_preview)
+
+
+@app.post("/api/student/complaints")
+def student_create_complaint(body: StudentComplaintCreate, request: Request, code: Optional[str] = Query(default=None, max_length=64)):
+    req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
+    with get_conn() as conn, conn.cursor() as cur:
+        if not is_migrated(conn):
+            raise HTTPException(status_code=400, detail="Chức năng phản ánh (Mảng 5) chưa được kích hoạt bởi Phòng QLCL&TT.")
+        person, _ = _resolve_student(cur, request, code)
+        try:
+            cur.execute(
+                "INSERT INTO fact_request(person_id, unit_id, assignee_id, term, type, status, retention_years) VALUES (%s, 1, 8, '20261', 'complaint', 'received', 10) RETURNING request_id",
+                (person["person_id"],),
+            )
+            rid = cur.fetchone()[0]
+            cur.execute(
+                """INSERT INTO qc_complaint(request_id, category, is_anonymous, accused_unit_id, summary, resolution_due)
+                   VALUES (%s, %s, %s, %s, %s, DATE '2027-01-10') RETURNING complaint_id""",
+                (rid, body.category, body.is_anonymous, body.accused_unit_id, body.summary),
+            )
+            cid = cur.fetchone()[0]
+            conn.commit()
+            CACHE.invalidate()
+            return {"request_id": rid, "complaint_id": cid}
+        except psycopg.Error as e:
+            conn.rollback()
+            return _db_error_response(e, req_id)
 
 
 @app.get("/api/appeals")

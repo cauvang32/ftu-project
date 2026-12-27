@@ -104,12 +104,28 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
                 assert qr.status_code == 200, (q["code"], qr.text)
                 assert qr.json()["row_count"] > 0
 
-        # Apply safe migration Mảng 5 & verify Q-06 unlocks
+        # Student portal pre-migration checks
+        st_me = client.get("/api/student/me", params={"code": "2311110001"})
+        assert st_me.status_code == 200
+        st_json = st_me.json()
+        assert st_json["person"]["full_name"] == "Nguyễn Minh Anh"
+        assert len(st_json["scores"]) == 2
+        assert len(st_json["diplomas"]) == 1
+        # Cross-student score ownership check (score_id=4 belongs to student 2) -> 403
+        assert client.post("/api/student/appeals?code=2311110001", json={"score_id": 4, "submitted_date": "2026-12-26"}).status_code == 403
+        # Complaints disabled pre-migration -> 400
+        assert client.post("/api/student/complaints?code=2311110001", json={"category": "academic", "summary": "Test before mig"}).status_code == 400
+
+        # Apply safe migration Mảng 5 & verify Q-06 unlocks + Student complaint submission
         mig = client.post("/api/migrate")
         assert mig.status_code == 200
         q6 = client.get("/api/queries/Q-06")
         assert q6.status_code == 200
         assert q6.json()["row_count"] == 1
+        comp_res = client.post("/api/student/complaints?code=2311110001", json={"category": "academic", "accused_unit_id": 5, "is_anonymous": True, "summary": "Góp ý quy trình phúc khảo"})
+        assert comp_res.status_code == 200
+        assert client.get("/api/student/me", params={"code": "2311110001"}).json()["complaints"]
+        assert client.get("/api/queries/Q-06").json()["row_count"] == 2
 
         # Sandbox 32-case self-test
         tests_res = client.post("/api/tests")
@@ -378,6 +394,7 @@ def test_init_secrets_script_and_permissions(tmp_path):
     assert env_map["ADMIN_USERNAME"] == "qc_admin"
     assert len(env_map["ADMIN_PASSWORD"]) >= 20
     assert env_map["ADMIN_PASSWORD"] not in {"ftu_qc_admin_change_me", "ftu_qc_demo"}
+    assert env_map["STUDENT_DEMO_PASSWORD"] == "ftu12345"
     assert "ADMIN_API_KEY" not in env_map
     assert env_map["ENABLE_DOCS"] == "false"
     assert env_map["ENABLE_HSTS"] == "true"
@@ -450,13 +467,17 @@ def test_server_rate_limiter_and_proxy_ip_extraction():
     cache.set_json("overview", {"table_count": 20})
     cache.invalidate()
 
-    # SessionManager create, verify, tamper detection, and revoke
+    # SessionManager create, verify, role metadata, tamper detection, and revoke
     sm = srv.SessionManager("unit-test-secret", ttl_sec=600, redis_client=None)
     tok = sm.create("admin")
     assert sm.verify(tok) == "admin"
     assert sm.verify(tok + "tampered") is None
     sm.revoke(tok)
     assert sm.verify(tok) is None
+
+    st_tok = sm.create("2311110001", role="student", person_id=1, full_name="Nguyễn Minh Anh", student_code="2311110001")
+    st_sess = sm.verify_session(st_tok)
+    assert st_sess is not None and st_sess["role"] == "student" and st_sess["person_id"] == 1
 
     # 2. Right-to-left X-Forwarded-For blocks leftmost spoofing
     ip, trusted = srv._extract_client_ip(
