@@ -715,7 +715,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)</title>
+<title>FTU · Cổng Quản lý chất lượng và Tuân thủ</title>
 <style>
   :root {
     --canvas: #f6f5f1;
@@ -1170,7 +1170,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
       <div>
         <h1>Phòng Quản lý chất lượng và Tuân thủ</h1>
-        <p>Trường ĐH Ngoại thương (FTU) · Cổng thông tin TINE313</p>
+        <p>Trường Đại học Ngoại thương (FTU) · Hệ thống dịch vụ nội bộ</p>
       </div>
     </div>
 
@@ -1182,17 +1182,11 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <div id="loginErr"></div>
     <div class="field">
       <label for="loginUser" id="loginUserLbl">Mã sinh viên (Edusoft)</label>
-      <input type="text" id="loginUser" value="2311110001" placeholder="Nhập mã sinh viên (vd: 2311110001)" autocomplete="username" required>
-      <div class="demo-hint" id="studentLoginHints">
-        <span>Chọn nhanh SV mẫu:</span>
-        <button type="button" class="btn xs" onclick="fillStudent('2311110001')">2311110001</button>
-        <button type="button" class="btn xs" onclick="fillStudent('2311110002')">2311110002</button>
-        <button type="button" class="btn xs" onclick="fillStudent('2311110003')">2311110003</button>
-      </div>
+      <input type="text" id="loginUser" value="" placeholder="Nhập mã sinh viên (vd: 2311110001)" autocomplete="username" required>
     </div>
     <div class="field">
       <label for="loginPass">Mật khẩu</label>
-      <input type="password" id="loginPass" autocomplete="current-password" placeholder="Nhập mật khẩu sinh viên" required>
+      <input type="password" id="loginPass" autocomplete="current-password" placeholder="Nhập mật khẩu" required>
     </div>
     <button type="submit" class="btn primary block" id="loginBtn">Đăng nhập Cổng Sinh viên</button>
     <div class="login-foot">
@@ -1220,7 +1214,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="hdr-right">
         <span class="pill-stat"><span class="dot"></span><span id="stuHeaderChip">Đang tải...</span></span>
-        <select id="stuDemoSwitch" class="hidden" aria-label="Đổi sinh viên mẫu" onchange="loadStudentPortal(this.value)">
+        <select id="stuDemoSwitch" class="hidden" aria-label="Chọn tài khoản sinh viên" onchange="loadStudentPortal(this.value)">
           <option value="2311110001">SV: Nguyễn Minh Anh (2311110001)</option>
           <option value="2311110002">SV: Trần Đức Huy (2311110002)</option>
           <option value="2311110003">SV: Lê Thảo Vy (2311110003)</option>
@@ -1245,13 +1239,13 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <div class="card-hd">
           <div class="card-title">Hồ sơ sinh viên &amp; Bảng điểm học kỳ</div>
-          <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Quy tắc nộp phúc khảo: trong <b>5 ngày làm việc</b></span>
+          <span class="muted">Học kỳ hiện tại: <code>20261</code> · Thời hạn nộp phúc khảo: <b>05 ngày làm việc</b> kể từ ngày công bố điểm</span>
         </div>
         <div class="card-bd">
           <div id="stuProfileBar"></div>
           <div class="field" style="margin-top:10px;">
             <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
-            <input type="text" id="stuAppealReason" value="Đề nghị rà soát lại điểm bài thi kết thúc học phần" maxlength="500">
+            <input type="text" id="stuAppealReason" value="" placeholder="Nhập lý do đề nghị phúc khảo (tùy chọn)..." maxlength="500">
           </div>
           <div id="stuScoreMsg"></div>
           <div class="tbl-wrap" id="stuScoreBox"></div>
@@ -1333,9 +1327,8 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="hdr-right">
         <span class="pill-stat"><span class="dot" id="engineDot"></span><span id="engineBadge">Hệ thống trực tuyến</span></span>
-        <span class="pill-stat warn" id="migBadge">20 bảng lõi</span>
+        <span class="pill-stat warn" id="migBadge">4 phân hệ hoạt động</span>
         <button class="btn sm hidden" id="toStudentBtn" onclick="enterStudentView()">Xem Cổng Sinh viên</button>
-        <button class="btn sm danger" onclick="openResetModal()">Reset Demo</button>
         <span class="pill-stat hidden" id="userChip"></span>
         <button class="btn sm hidden" id="logoutBtn" onclick="doLogout()">Đăng xuất</button>
       </div>
@@ -1345,9 +1338,9 @@ INDEX_HTML = r"""<!DOCTYPE html>
   <nav class="tabbar" aria-label="Chức năng cán bộ">
     <div class="tabbar-inner">
       <button class="tab-btn active" data-tab="0" onclick="switchTab(0, this)">1. Tổng quan</button>
-      <button class="tab-btn" data-tab="1" onclick="switchTab(1, this)">2. Duyệt đơn phúc khảo</button>
-      <button class="tab-btn" data-tab="2" onclick="switchTab(2, this)">3. Tra cứu &amp; Báo cáo (14)</button>
-      <button class="tab-btn" data-tab="3" onclick="switchTab(3, this)">4. Mở rộng &amp; Kiểm tra (32)</button>
+      <button class="tab-btn" data-tab="1" onclick="switchTab(1, this)">2. Phúc khảo điểm</button>
+      <button class="tab-btn" data-tab="2" onclick="switchTab(2, this)">3. Tra cứu &amp; Báo cáo</button>
+      <button class="tab-btn" data-tab="3" onclick="switchTab(3, this)">4. Quản trị hệ thống</button>
     </div>
   </nav>
 
@@ -1355,19 +1348,19 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <!-- TAB 0: OVERVIEW -->
     <section class="panel active" id="tab0">
       <div class="kpi-strip" id="kpiGrid">
-        <div class="kpi-cell"><div class="kpi-lbl">Bảng dữ liệu 3NF</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-        <div class="kpi-cell"><div class="kpi-lbl">Tổng hồ sơ (fact_request)</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Phân hệ dữ liệu</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Tổng hồ sơ tiếp nhận</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
         <div class="kpi-cell"><div class="kpi-lbl">Đơn vị đang trễ hạn</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
-        <div class="kpi-cell"><div class="kpi-lbl">Minh chứng dùng chung</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
+        <div class="kpi-cell"><div class="kpi-lbl">Minh chứng kiểm định</div><div class="kpi-num">-</div><div class="kpi-sub">Đang tải...</div></div>
       </div>
 
       <div class="quick-bar">
         <div class="row">
           <b>Thao tác nhanh:</b>
-          <button class="btn sm primary" onclick="switchTab(1)">Duyệt đơn phúc khảo</button>
-          <button class="btn sm" onclick="switchTab(2); runQuery('Q-05');">Xem đơn vị trễ hạn (Q-05)</button>
-          <button class="btn sm" onclick="switchTab(2); runQuery('Q-03');">Tiêu chí thiếu minh chứng (Q-03)</button>
-          <button class="btn sm ok" onclick="switchTab(3); runTests();">Chạy kiểm tra tự động (32 ca)</button>
+          <button class="btn sm primary" onclick="switchTab(1)">Xử lý phúc khảo điểm</button>
+          <button class="btn sm" onclick="switchTab(2); runQuery('Q-05');">Đơn vị trễ hạn</button>
+          <button class="btn sm" onclick="switchTab(2); runQuery('Q-03');">Tiêu chí thiếu minh chứng</button>
+          <button class="btn sm ok" onclick="switchTab(3); runTests();">Kiểm tra toàn vẹn hệ thống</button>
         </div>
       </div>
 
@@ -1384,7 +1377,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
       <details class="box">
         <summary>
-          <span>Xem sơ đồ cấu trúc CSDL (ERD 3NF)</span>
+          <span>Sơ đồ cấu trúc dữ liệu (ERD 3NF)</span>
           <span class="tag neutral" id="erdStatsTag">Bấm để mở rộng</span>
         </summary>
         <div class="details-body">
@@ -1416,7 +1409,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <section class="panel" id="tab1">
       <div class="card">
         <div class="card-hd">
-          <div class="card-title">1. Hồ sơ phúc khảo sinh viên gửi lên &amp; Phê duyệt</div>
+          <div class="card-title">1. Danh sách hồ sơ phúc khảo &amp; Phê duyệt</div>
           <div class="seg" id="appealFilterSeg">
             <button class="active" onclick="setAppealFilter('all', this)">Tất cả</button>
             <button onclick="setAppealFilter('open', this)">Chờ xử lý</button>
@@ -1431,18 +1424,13 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
       <div class="card">
         <div class="card-hd">
-          <div class="card-title">2. Tra cứu mã định danh &amp; Tiếp nhận đơn giấy tại Một cửa (Edusoft · HRM · AIS)</div>
-          <div class="row">
-            <button class="btn sm" onclick="quickLookup('2311110001')">SV 2311110001</button>
-            <button class="btn sm" onclick="quickLookup('2311110002')">SV 2311110002</button>
-            <button class="btn sm" onclick="quickLookup('GV-FTU-045')">GV-FTU-045</button>
-          </div>
+          <div class="card-title">2. Tra cứu mã định danh &amp; Tiếp nhận đơn tại Một cửa (Edusoft · HRM · AIS)</div>
         </div>
         <div class="card-bd">
           <div class="row">
-            <input type="text" id="lookupCode" value="2311110001" placeholder="Nhập mã Edusoft / HRM..." style="width:250px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <input type="text" id="lookupCode" value="" placeholder="Nhập mã Edusoft, mã HRM hoặc FTUGate..." style="width:270px;" onkeydown="if(event.key==='Enter') doLookup()">
             <button class="btn primary" onclick="doLookup()">Tra cứu</button>
-            <span class="muted">Ngày tham chiếu: <code>2026-12-26</code> · Hạn nộp: <b>5 ngày làm việc</b>.</span>
+            <span class="muted">Quy định tiếp nhận phúc khảo trong vòng <b>05 ngày làm việc</b> kể từ ngày công bố điểm.</span>
           </div>
           <div id="lookupMsg"></div>
           <div id="lookupResult"></div>
@@ -1451,7 +1439,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
       <details class="box" id="auditDetails">
         <summary>
-          <span>Lịch sử thay đổi điểm &amp; trạng thái tự động (<code>qc_audit_log</code>)</span>
+          <span>Lịch sử cập nhật điểm &amp; trạng thái hồ sơ</span>
           <span class="tag neutral" id="auditCntTag">0 bản ghi</span>
         </summary>
         <div class="details-body">
@@ -1464,7 +1452,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <section class="panel" id="tab2">
       <div class="q-layout">
         <div class="card">
-          <div class="card-hd"><div class="card-title">Danh mục 14 truy vấn</div></div>
+          <div class="card-hd"><div class="card-title">Danh mục báo cáo &amp; tra cứu</div></div>
           <div class="card-bd">
             <input type="search" id="querySearch" placeholder="Tìm nhanh (vd: phúc khảo, trễ hạn, Q-03)..." oninput="renderQueryList()" style="width:100%;margin-bottom:8px;">
             <div class="q-list" id="queryList"></div>
@@ -1502,19 +1490,19 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- TAB 3: MIGRATION & TESTS -->
+    <!-- TAB 3: SYSTEM ADMIN -->
     <section class="panel" id="tab3">
       <div class="grid-2">
         <div class="card">
           <div class="card-hd">
-            <div class="card-title">Mở rộng Mảng 5: Tiếp công dân &amp; Khiếu nại</div>
-            <button class="btn primary sm" id="migBtn" onclick="applyMigration()">Áp dụng mở rộng</button>
+            <div class="card-title">Phân hệ Tiếp công dân &amp; Khiếu nại</div>
+            <button class="btn primary sm" id="migBtn" onclick="applyMigration()">Kích hoạt phân hệ</button>
           </div>
           <div class="card-bd">
-            <p class="muted" style="margin-top:0;">Thêm an toàn bảng <code>qc_complaint</code> và cột NULLable <code>is_confidential</code> (kích hoạt luôn mục Gửi phản ánh ở Cổng Sinh viên) mà không ảnh hưởng 13 truy vấn cũ.</p>
+            <p class="muted" style="margin-top:0;">Kích hoạt phân hệ tiếp nhận, phân loại và theo dõi giải quyết phản ánh/khiếu nại trực tuyến cho sinh viên và các đơn vị trong trường.</p>
             <div id="migMsg"></div>
             <details class="box" style="margin:10px 0 0;">
-              <summary><span>Xem nội dung SQL Migration</span></summary>
+              <summary><span>Xem chi tiết cập nhật cấu trúc dữ liệu</span></summary>
               <div class="details-body"><pre class="code-box" id="migSql">Đang tải...</pre></div>
             </details>
           </div>
@@ -1522,16 +1510,29 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
         <div class="card">
           <div class="card-hd">
-            <div class="card-title">Kiểm tra hệ thống tự động (32 mục)</div>
-            <button class="btn ok sm" id="runTestsBtn" onclick="runTests()">Chạy kiểm tra ngay</button>
+            <div class="card-title">Kiểm tra toàn vẹn &amp; Hồi quy dữ liệu</div>
+            <button class="btn ok sm" id="runTestsBtn" onclick="runTests()">Kiểm tra hệ thống</button>
           </div>
           <div class="card-bd">
-            <p class="muted" style="margin-top:0;">Kiểm thử trên sandbox tách biệt: 4 ca chặn dữ liệu sai + 13 truy vấn trước mở rộng + Migration Mảng 5 + 14 truy vấn sau mở rộng.</p>
+            <p class="muted" style="margin-top:0;">Kiểm tra tự động các quy tắc ràng buộc dữ liệu, quy trình phê duyệt và toàn bộ danh mục báo cáo trên môi trường kiểm định độc lập.</p>
             <div id="testSummary"></div>
             <div class="tbl-wrap" style="margin-top:10px;"><table id="testTbl"></table></div>
           </div>
         </div>
       </div>
+
+      <details class="box">
+        <summary>
+          <span>Bảo trì &amp; Khôi phục dữ liệu</span>
+          <span class="tag neutral">Quản trị viên</span>
+        </summary>
+        <div class="details-body">
+          <div class="row" style="justify-content:space-between;">
+            <span class="muted">Đặt lại dữ liệu nghiệp vụ về trạng thái khởi tạo ban đầu của hệ thống.</span>
+            <button class="btn sm danger" onclick="openResetModal()">Khôi phục dữ liệu mặc định</button>
+          </div>
+        </div>
+      </details>
     </section>
   </main>
 </div>
@@ -1539,12 +1540,12 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <!-- RESET MODAL -->
 <div class="backdrop" id="resetBackdrop" onclick="if(event.target===this) closeResetModal()">
   <div class="modal-box" role="dialog" aria-modal="true">
-    <div class="card-hd"><div class="card-title">Khôi phục dữ liệu mẫu ban đầu?</div></div>
+    <div class="card-hd"><div class="card-title">Khôi phục dữ liệu mặc định?</div></div>
     <div class="card-bd">
-      <p style="margin:0 0 14px;color:var(--ink-2);">Hệ thống sẽ đưa CSDL demo về 20 bảng gốc và 9 hồ sơ mẫu sạch như lúc khởi tạo.</p>
+      <p style="margin:0 0 14px;color:var(--ink-2);">Toàn bộ dữ liệu phát sinh sẽ được đặt lại về trạng thái khởi tạo ban đầu của hệ thống.</p>
       <div class="row" style="justify-content:flex-end;">
         <button class="btn" onclick="closeResetModal()">Hủy</button>
-        <button class="btn primary" onclick="confirmResetDb()">Xác nhận Reset</button>
+        <button class="btn primary" onclick="confirmResetDb()">Xác nhận khôi phục</button>
       </div>
     </div>
   </div>
@@ -1632,30 +1633,21 @@ function setLoginRole(role) {
   const uInput = document.getElementById("loginUser");
   const pInput = document.getElementById("loginPass");
   const lbl = document.getElementById("loginUserLbl");
-  const hints = document.getElementById("studentLoginHints");
   const btn = document.getElementById("loginBtn");
   document.getElementById("loginErr").innerHTML = "";
+  uInput.value = "";
   pInput.value = "";
   if (role === "student") {
     lbl.textContent = "Mã sinh viên (Edusoft)";
-    uInput.value = "2311110001";
     uInput.placeholder = "Nhập mã sinh viên (vd: 2311110001)";
-    pInput.placeholder = "Nhập mật khẩu sinh viên";
-    hints.classList.remove("hidden");
+    pInput.placeholder = "Nhập mật khẩu";
     btn.textContent = "Đăng nhập Cổng Sinh viên";
   } else {
     lbl.textContent = "Tên đăng nhập";
-    uInput.value = "admin";
     uInput.placeholder = "Nhập tài khoản cán bộ / giảng viên";
-    pInput.placeholder = "Nhập mật khẩu quản trị";
-    hints.classList.add("hidden");
+    pInput.placeholder = "Nhập mật khẩu";
     btn.textContent = "Đăng nhập Cổng Cán bộ";
   }
-}
-
-function fillStudent(code) {
-  document.getElementById("loginUser").value = code;
-  document.getElementById("loginPass").focus();
 }
 
 function showAuthScreen() {
@@ -1771,7 +1763,9 @@ async function loadStudentPortal(codeOpt) {
       : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
     const btn = s.already_appealed
       ? '<span class="muted">Đã tiếp nhận</span>'
-      : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitStudentAppeal(${Number(s.score_id)})">${s.eligible ? "Nộp phúc khảo" : "Thử nộp quá hạn"}</button>`;
+      : (s.eligible
+          ? `<button class="btn sm ok" onclick="submitStudentAppeal(${Number(s.score_id)})">Nộp phúc khảo</button>`
+          : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc kể từ ngày công bố điểm">Hết hạn nộp</button>');
     sHtml += `<tr><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
   }
   sHtml += "</tbody></table>";
@@ -1787,7 +1781,7 @@ async function loadStudentPortal(codeOpt) {
   const gateMsg = document.getElementById("stuCompGateMsg");
   const compBtn = document.getElementById("compSubmitBtn");
   if (!d.migrated) {
-    gateMsg.innerHTML = '<div class="callout warn">Mục Tiếp công dân &amp; Khiếu nại (Mảng 5) đang ở trạng thái chờ Phòng QLCL&amp;TT kích hoạt (Tab 4 ở Cổng Cán bộ).</div>';
+    gateMsg.innerHTML = '<div class="callout warn">Chức năng Tiếp công dân &amp; Khiếu nại trực tuyến hiện chưa mở tiếp nhận. Vui lòng liên hệ trực tiếp Phòng Quản lý chất lượng và Tuân thủ.</div>';
     compBtn.disabled = true;
   } else {
     gateMsg.innerHTML = "";
@@ -1894,7 +1888,15 @@ function switchTab(idx, btn) {
   document.querySelectorAll("#appView .panel").forEach(p => p.classList.remove("active"));
   document.getElementById("tab" + idx).classList.add("active");
   if (idx === 0) loadOverview();
-  if (idx === 1) { loadAppeals(); doLookup(); loadAudit(); }
+  if (idx === 1) {
+    loadAppeals();
+    if ((document.getElementById("lookupCode").value || "").trim()) {
+      doLookup();
+    } else {
+      document.getElementById("lookupResult").innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+    }
+    loadAudit();
+  }
   if (idx === 2) loadQueriesList();
   if (idx === 3) loadMigrationView();
 }
@@ -1905,11 +1907,11 @@ async function loadHealth() {
   const mb = document.getElementById("migBadge");
   const dot = document.getElementById("engineDot");
   if (h.migrated) {
-    mb.textContent = "Đã mở rộng Mảng 5 (21 bảng)";
+    mb.textContent = "5 phân hệ (đầy đủ)";
     mb.className = "pill-stat ok";
     dot.className = "dot";
   } else {
-    mb.textContent = "Chưa mở rộng Mảng 5 (20 bảng)";
+    mb.textContent = "4 phân hệ hoạt động";
     mb.className = "pill-stat warn";
     dot.className = "dot warn";
   }
@@ -1939,10 +1941,10 @@ async function loadOverview() {
   await loadHealth();
   const ov = await API("/api/overview");
   const kpis = [
-    ["Bảng dữ liệu 3NF", ov.table_count, ov.table_count >= 21 ? "Đã gồm Mảng 5" : "20 bảng lõi", false],
-    ["Tổng hồ sơ", ov.request_count, "Liên thông qua fact_request", false],
-    ["Đơn vị đang trễ hạn", ov.overdue_count, "Theo vw_overdue_coordination", Number(ov.overdue_count) > 0],
-    ["Minh chứng dùng chung", ov.evidence_count, "Gắn nhiều tiêu chí N–N", false]
+    ["Phân hệ dữ liệu", ov.table_count, ov.table_count >= 21 ? "Đầy đủ 5 mảng nghiệp vụ" : "4 mảng nghiệp vụ chính", false],
+    ["Tổng hồ sơ tiếp nhận", ov.request_count, "Quản lý tập trung toàn trường", false],
+    ["Đơn vị đang trễ hạn", ov.overdue_count, "Cần đôn đốc phản hồi", Number(ov.overdue_count) > 0],
+    ["Minh chứng kiểm định", ov.evidence_count, "Dùng chung cho nhiều tiêu chí", false]
   ];
   document.getElementById("kpiGrid").innerHTML = kpis.map(k => `
     <div class="kpi-cell">
@@ -2019,7 +2021,7 @@ function renderErdVisual() {
     { title: "Tầng 1 — Bảng trung tâm (core_* & fact_request)", test: n => n.startsWith("core_") || n === "fact_request" },
     { title: "Tầng 2 — Tham chiếu QLĐT (ug_*)", test: n => n.startsWith("ug_") },
     { title: "Tầng 3 — Nghiệp vụ QC (qc_*)", test: n => n.startsWith("qc_") && n !== "qc_complaint" },
-    { title: "Tầng 4 — Mở rộng Mảng 5", test: n => n === "qc_complaint" }
+    { title: "Tầng 4 — Tiếp công dân & Khiếu nại", test: n => n === "qc_complaint" }
   ];
   layersBox.innerHTML = groups.map(g => {
     const matched = tables.filter(t => g.test(t.name) && (!q || t.name.toLowerCase().includes(q) || t.cols.some(c => c.name.toLowerCase().includes(q))));
@@ -2047,17 +2049,15 @@ function downloadErd() {
 }
 
 /* Staff Appeals & Lookup */
-function quickLookup(code) {
-  document.getElementById("lookupCode").value = code;
-  doLookup();
-}
-
 async function doLookup() {
   const code = document.getElementById("lookupCode").value.trim();
   const box = document.getElementById("lookupResult");
   const msg = document.getElementById("lookupMsg");
   msg.innerHTML = "";
-  if (!code) return;
+  if (!code) {
+    box.innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+    return;
+  }
   try {
     const d = await API("/api/lookup?code=" + encodeURIComponent(code));
     const chips = d.identifiers.map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
@@ -2066,7 +2066,11 @@ async function doLookup() {
       html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Điều kiện 5 ngày LV</th><th>Thao tác</th></tr></thead><tbody>`;
       for (const s of d.scores) {
         const badge = s.already_appealed ? '<span class="tag forwarded">Đã nộp đơn</span>' : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-        const btn = s.already_appealed ? '<span class="muted">Đã tiếp nhận</span>' : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitAppeal(${Number(s.score_id)})">${s.eligible ? "Tiếp nhận đơn hộ (Một cửa)" : "Kiểm tra chặn quá hạn"}</button>`;
+        const btn = s.already_appealed
+          ? '<span class="muted">Đã tiếp nhận</span>'
+          : (s.eligible
+              ? `<button class="btn sm ok" onclick="submitAppeal(${Number(s.score_id)})">Tiếp nhận đơn (Một cửa)</button>`
+              : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc">Hết hạn nộp</button>');
         html += `<tr><td class="num">${Number(s.score_id)}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
       }
       html += "</tbody></table></div>";
@@ -2091,7 +2095,7 @@ async function submitAppeal(scoreId) {
     await doLookup();
     await loadAppeals();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Bị CSDL chặn đúng quy tắc:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
+    msg.innerHTML = `<div class="callout err"><b>Không thể tiếp nhận đơn:</b> ${esc(e.message)}</div>`;
   }
 }
 
@@ -2112,7 +2116,7 @@ function renderAppealsTable() {
     return `
       <div class="row" style="flex-wrap:nowrap;">
         <button class="btn sm" onclick="forwardReq(${rid})">Chuyển Khoa</button>
-        <button class="btn sm danger" onclick="tryComplete(${rid})">Đóng chưa duyệt</button>
+        <button class="btn sm" onclick="tryComplete(${rid})">Hoàn tất</button>
         <input type="number" step="0.25" min="0" max="10" value="8.0" id="sc_${rid}" style="width:66px;padding:3px 6px;">
         <button class="btn sm ok" onclick="approveReq(${rid})">Phê duyệt</button>
       </div>`;
@@ -2146,7 +2150,7 @@ async function tryComplete(rid) {
     await loadAppeals();
     await loadAudit();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Trigger chặn đóng đơn chưa duyệt:</b> ${esc(e.message)}${e.payload && e.payload.sql ? `<pre class="code-box" style="margin-top:8px;">${esc(e.payload.sql)}</pre>` : ""}</div>`;
+    msg.innerHTML = `<div class="callout err"><b>Không thể hoàn tất hồ sơ:</b> ${esc(e.message)}</div>`;
   }
 }
 
@@ -2182,10 +2186,10 @@ function renderQueryList() {
   const match = q => !f || q.code.toLowerCase().includes(f) || q.title.toLowerCase().includes(f);
   const ops = state.queries.filter(q => q.code.startsWith("OP-") && match(q));
   const qs = state.queries.filter(q => q.code.startsWith("Q-") && match(q));
-  const mkBtn = q => `<button class="q-item ${q.code === state.activeQueryCode ? "active" : ""}" ${q.locked ? "disabled" : ""} onclick="runQuery('${esc(q.code)}')"><span class="q-code">${esc(q.code)}</span><span>${esc(q.title)}${q.locked ? ' <span class="tag need_info">Cần Mảng 5</span>' : ""}</span></button>`;
+  const mkBtn = q => `<button class="q-item ${q.code === state.activeQueryCode ? "active" : ""}" ${q.locked ? "disabled" : ""} onclick="runQuery('${esc(q.code)}')"><span class="q-code">${esc(q.code)}</span><span>${esc(q.title)}${q.locked ? ' <span class="tag need_info">Chưa kích hoạt</span>' : ""}</span></button>`;
   let html = "";
-  if (ops.length) html += `<div class="q-group-lbl">Nghiệp vụ vận hành (${ops.length})</div>` + ops.map(mkBtn).join("");
-  if (qs.length) html += `<div class="q-group-lbl">Câu hỏi thường gặp (${qs.length})</div>` + qs.map(mkBtn).join("");
+  if (ops.length) html += `<div class="q-group-lbl">Báo cáo nghiệp vụ (${ops.length})</div>` + ops.map(mkBtn).join("");
+  if (qs.length) html += `<div class="q-group-lbl">Tra cứu nhanh (${qs.length})</div>` + qs.map(mkBtn).join("");
   box.innerHTML = html || '<div class="muted">Không có mục phù hợp.</div>';
 }
 
@@ -2245,14 +2249,14 @@ function exportQueryCsv() {
   URL.revokeObjectURL(a.href);
 }
 
-/* Tab 3: Migration & Tests */
+/* Tab 3: System Admin */
 async function loadMigrationView() {
   await loadHealth();
   const d = await API("/api/migration");
   document.getElementById("migSql").innerHTML = highlightSql(d.sql);
   const btn = document.getElementById("migBtn");
   btn.disabled = !!d.migrated;
-  btn.textContent = d.migrated ? "Đã mở rộng Mảng 5" : "Áp dụng mở rộng";
+  btn.textContent = d.migrated ? "Đã kích hoạt" : "Kích hoạt phân hệ";
 }
 
 async function applyMigration() {
@@ -2260,7 +2264,7 @@ async function applyMigration() {
   try {
     const d = await API("/api/migrate", { method: "POST" });
     msg.innerHTML = `<div class="callout ok">${esc(d.message)}</div>`;
-    toast("Đã mở rộng Mảng 5 thành công.", "ok");
+    toast("Đã kích hoạt phân hệ Tiếp công dân & Khiếu nại.", "ok");
     await loadMigrationView();
     await loadOverview();
   } catch (e) {
@@ -2272,13 +2276,13 @@ async function runTests() {
   const sum = document.getElementById("testSummary");
   const btn = document.getElementById("runTestsBtn");
   btn.disabled = true;
-  sum.innerHTML = '<div class="callout warn">Đang chạy 32 kiểm thử trên sandbox tách biệt...</div>';
+  sum.innerHTML = '<div class="callout warn">Đang kiểm tra toàn vẹn dữ liệu hệ thống...</div>';
   try {
     const d = await API("/api/tests", { method: "POST" });
     const pct = d.total ? Math.round((d.passed / d.total) * 100) : 0;
-    sum.innerHTML = `<div class="callout ${d.passed === d.total ? "ok" : "err"}"><b>Kết quả: ${d.passed}/${d.total} PASS (${d.elapsed_ms} ms)</b><div class="prog-bar"><div class="prog-ok" style="width:${pct}%"></div><div class="prog-err" style="width:${100 - pct}%"></div></div></div>`;
+    sum.innerHTML = `<div class="callout ${d.passed === d.total ? "ok" : "err"}"><b>Đạt ${d.passed}/${d.total} tiêu chí kiểm tra (${d.elapsed_ms} ms)</b><div class="prog-bar"><div class="prog-ok" style="width:${pct}%"></div><div class="prog-err" style="width:${100 - pct}%"></div></div></div>`;
     renderTable(document.getElementById("testTbl"), d.cases.map(c => ({ nhóm: c.group, mục_kiểm_thử: c.name, trạng_thái: c.ok ? "PASS" : "FAIL", chi_tiết: c.detail })));
-    toast(`Kiểm tra hoàn tất: ${d.passed}/${d.total} PASS`, d.passed === d.total ? "ok" : "err");
+    toast(`Kiểm tra hệ thống: đạt ${d.passed}/${d.total} tiêu chí`, d.passed === d.total ? "ok" : "err");
   } catch (e) {
     sum.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
   } finally {
@@ -2302,7 +2306,7 @@ async function confirmResetDb() {
   await loadAppeals();
   await loadAudit();
   await loadMigrationView();
-  toast("Đã khôi phục CSDL demo sạch ban đầu.", "ok");
+  toast("Đã khôi phục dữ liệu hệ thống về trạng thái ban đầu.", "ok");
 }
 
 /* Boot: check /api/auth/me */
