@@ -1431,7 +1431,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
       <div class="card">
         <div class="card-hd">
-          <div class="card-title">2. Tra cứu mã định danh sinh viên / giảng viên (Edusoft · HRM · AIS)</div>
+          <div class="card-title">2. Tra cứu mã định danh &amp; Tiếp nhận đơn giấy tại Một cửa (Edusoft · HRM · AIS)</div>
           <div class="row">
             <button class="btn sm" onclick="quickLookup('2311110001')">SV 2311110001</button>
             <button class="btn sm" onclick="quickLookup('2311110002')">SV 2311110002</button>
@@ -2066,7 +2066,7 @@ async function doLookup() {
       html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Điều kiện 5 ngày LV</th><th>Thao tác</th></tr></thead><tbody>`;
       for (const s of d.scores) {
         const badge = s.already_appealed ? '<span class="tag forwarded">Đã nộp đơn</span>' : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-        const btn = s.already_appealed ? '<span class="muted">Đã tiếp nhận</span>' : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitAppeal(${Number(s.score_id)})">${s.eligible ? "Nộp phúc khảo" : "Thử nộp quá hạn"}</button>`;
+        const btn = s.already_appealed ? '<span class="muted">Đã tiếp nhận</span>' : `<button class="btn sm ${s.eligible ? "ok" : "danger"}" onclick="submitAppeal(${Number(s.score_id)})">${s.eligible ? "Tiếp nhận đơn hộ (Một cửa)" : "Kiểm tra chặn quá hạn"}</button>`;
         html += `<tr><td class="num">${Number(s.score_id)}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
       }
       html += "</tbody></table></div>";
