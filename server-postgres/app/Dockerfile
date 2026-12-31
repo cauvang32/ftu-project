@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && adduser --system --uid 10001 --ingroup appuser --no-create-home appuser
 
 COPY server.py .
+COPY ftu_qc ./ftu_qc
 COPY static ./static
 RUN chown -R appuser:appuser /app
 
