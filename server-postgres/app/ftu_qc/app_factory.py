@@ -12,6 +12,7 @@ from .cache import CACHE, REDIS_CLIENT
 from .config import (
     ADMIN_PASSWORD,
     ADMIN_USERNAME,
+    ALLOW_STUDENT_DEMO_LOGIN,
     ALLOWED_HOSTS,
     AUTH_REQUIRED,
     CORS_ORIGINS,
@@ -21,8 +22,10 @@ from .config import (
     RATE_LIMIT_PER_MIN,
     REDIS_CACHE_TTL_SEC,
     REDIS_URL,
+    STUDENT_DEMO_PASSWORD,
     emit_log,
 )
+from .db import close_pool
 from .routers import (
     admin_router,
     appeals_router,
@@ -34,14 +37,30 @@ from .routers import (
 from .security import iso_security_middleware
 
 
+def validate_production_config(
+    env_mode: str = ENV_MODE,
+    database_url: str = DATABASE_URL,
+    redis_url: str = REDIS_URL,
+    auth_required: bool = AUTH_REQUIRED,
+    admin_password: str = ADMIN_PASSWORD,
+    allow_student_demo_login: bool = ALLOW_STUDENT_DEMO_LOGIN,
+    student_demo_password: str = STUDENT_DEMO_PASSWORD,
+) -> None:
+    if env_mode != "production":
+        return
+    if "ftu_qc_secret_change_me" in database_url:
+        raise RuntimeError("Refusing to start in production mode with default placeholder DATABASE_URL credentials.")
+    if "ftu_qc_redis_secret_change_me" in redis_url:
+        raise RuntimeError("Refusing to start in production mode with default placeholder REDIS_URL credentials.")
+    if auth_required and admin_password in {"", "ftu_qc_admin_change_me", "ftu_qc_demo"}:
+        raise RuntimeError("Refusing to start in production mode with default placeholder ADMIN_PASSWORD.")
+    if allow_student_demo_login or student_demo_password:
+        raise RuntimeError("Refusing to start in production mode with shared STUDENT_DEMO_PASSWORD enabled.")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if ENV_MODE == "production" and "ftu_qc_secret_change_me" in DATABASE_URL:
-        raise RuntimeError("Refusing to start in production mode with default placeholder DATABASE_URL credentials.")
-    if ENV_MODE == "production" and "ftu_qc_redis_secret_change_me" in REDIS_URL:
-        raise RuntimeError("Refusing to start in production mode with default placeholder REDIS_URL credentials.")
-    if ENV_MODE == "production" and AUTH_REQUIRED and ADMIN_PASSWORD in {"", "ftu_qc_admin_change_me", "ftu_qc_demo"}:
-        raise RuntimeError("Refusing to start in production mode with default placeholder ADMIN_PASSWORD.")
+    validate_production_config()
     emit_log(
         "INFO",
         "server_startup",
@@ -54,7 +73,10 @@ async def lifespan(_app: FastAPI):
         redis_connected=CACHE.ping(),
         cache_ttl_sec=REDIS_CACHE_TTL_SEC,
     )
-    yield
+    try:
+        yield
+    finally:
+        close_pool()
 
 
 def create_app() -> FastAPI:

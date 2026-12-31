@@ -10,12 +10,15 @@ from ..cache import CACHE, LOGIN_LIMITER, SESSIONS
 from ..config import (
     ADMIN_PASSWORD,
     ADMIN_USERNAME,
+    ALLOW_STUDENT_DEMO_LOGIN,
     AUTH_REQUIRED,
+    ENV_MODE,
     LOOKUP_CODE_RE,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
     STATIC_INDEX,
     STUDENT_DEMO_PASSWORD,
+    STUDENT_PASSWORDS,
     emit_log,
 )
 from ..db import get_conn, is_migrated
@@ -64,12 +67,11 @@ def auth_login(body: LoginRequest, request: Request):
 
     ident = body.username.strip()
     if body.role == "student":
-        pass_ok = bool(STUDENT_DEMO_PASSWORD) and hmac.compare_digest(body.password.encode("utf-8"), STUDENT_DEMO_PASSWORD.encode("utf-8"))
         student_row = None
         if LOOKUP_CODE_RE.match(ident) or ("@" in ident and len(ident) <= 64):
             with get_conn() as conn, conn.cursor() as cur:
                 cur.execute(
-                    """SELECT p.person_id, p.full_name,
+                    """SELECT p.person_id, p.full_name, p.email,
                               COALESCE((SELECT external_code FROM core_identifier
                                         WHERE person_id = p.person_id AND system_name = 'Edusoft' LIMIT 1), i.external_code) AS student_code
                        FROM core_person p
@@ -81,10 +83,22 @@ def auth_login(body: LoginRequest, request: Request):
                     (ident, ident),
                 )
                 student_row = cur.fetchone()
+        pass_ok = False
+        if student_row:
+            pid, full_name, stu_email, student_code = student_row
+            expected_pw = (
+                STUDENT_PASSWORDS.get((student_code or "").lower())
+                or STUDENT_PASSWORDS.get((stu_email or "").lower())
+                or STUDENT_PASSWORDS.get(ident.lower())
+            )
+            if expected_pw:
+                pass_ok = hmac.compare_digest(body.password.encode("utf-8"), expected_pw.encode("utf-8"))
+            elif ENV_MODE != "production" and ALLOW_STUDENT_DEMO_LOGIN and STUDENT_DEMO_PASSWORD:
+                pass_ok = hmac.compare_digest(body.password.encode("utf-8"), STUDENT_DEMO_PASSWORD.encode("utf-8"))
         if not (pass_ok and student_row):
             emit_log("WARNING", "login_failed", request_id=req_id, client_ip=ip, role="student", username=ident[:32])
             return JSONResponse(status_code=401, content={"error": "Sai mã sinh viên hoặc mật khẩu", "request_id": req_id})
-        pid, full_name, student_code = student_row
+        pid, full_name, _, student_code = student_row
         uname = student_code or ident
         token = SESSIONS.create(uname, role="student", person_id=pid, full_name=full_name, student_code=uname)
         payload = {

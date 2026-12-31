@@ -3,7 +3,7 @@
 import datetime as dt
 import uuid
 
-from fastapi import APIRouter, HTTPException, Path as FastAPIPath, Request
+from fastapi import APIRouter, HTTPException, Path as FastAPIPath, Query, Request
 import psycopg
 
 from ..cache import CACHE
@@ -152,13 +152,20 @@ def approve_request(body: ApproveRequest, request: Request, request_id: int = Fa
 
 
 @router.get("/api/audit")
-def list_audit():
+def list_audit(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+):
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM qc_audit_log")
+        total = int(cur.fetchone()[0])
         cur.execute(
             """SELECT l.log_id, l.table_name, l.record_id, l.action,
                       l.old_value, l.new_value, p.full_name AS changed_by_name, l.changed_at
                FROM qc_audit_log l
                LEFT JOIN core_person p ON p.person_id = l.changed_by
-               ORDER BY l.log_id DESC"""
+               ORDER BY l.log_id DESC
+               LIMIT %s OFFSET %s""",
+            (limit, offset),
         )
-        return {"rows": fetch_dicts(cur)}
+        return {"rows": fetch_dicts(cur), "total": total, "limit": limit, "offset": offset}

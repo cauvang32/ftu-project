@@ -17,6 +17,8 @@ DB_DIR = Path(os.environ.get("DB_DIR", str(APP_DIR.parent / "db")))
 STATIC_INDEX = APP_DIR / "static" / "index.html"
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://ftu_qc:ftu_qc_secret_change_me@db:5432/ftu_qc")
+DB_POOL_MIN_SIZE = max(1, int(os.environ.get("DB_POOL_MIN_SIZE", "2")))
+DB_POOL_MAX_SIZE = max(DB_POOL_MIN_SIZE, int(os.environ.get("DB_POOL_MAX_SIZE", "10")))
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 REDIS_CACHE_TTL_SEC = max(0, int(os.environ.get("REDIS_CACHE_TTL_SEC", "30")))
 
@@ -26,7 +28,29 @@ _AUTH_REQ_ENV = os.environ.get("AUTH_REQUIRED", "").strip().lower()
 AUTH_REQUIRED = (_AUTH_REQ_ENV in {"1", "true", "yes", "on"}) if _AUTH_REQ_ENV else (ENV_MODE == "production")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip() or "admin"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
-STUDENT_DEMO_PASSWORD = os.environ.get("STUDENT_DEMO_PASSWORD", "ftu12345").strip()
+_ALLOW_STU_DEMO_ENV = os.environ.get("ALLOW_STUDENT_DEMO_LOGIN", "").strip().lower()
+ALLOW_STUDENT_DEMO_LOGIN = (
+    (_ALLOW_STU_DEMO_ENV in {"1", "true", "yes", "on"})
+    if _ALLOW_STU_DEMO_ENV
+    else (ENV_MODE != "production")
+)
+STUDENT_DEMO_PASSWORD = os.environ.get(
+    "STUDENT_DEMO_PASSWORD",
+    "" if ENV_MODE == "production" else "ftu12345",
+).strip()
+STUDENT_PASSWORDS: dict[str, str] = {}
+_STU_PW_RAW = os.environ.get("STUDENT_PASSWORDS_JSON", "").strip()
+if _STU_PW_RAW:
+    try:
+        _parsed_pw = json.loads(_STU_PW_RAW)
+        if isinstance(_parsed_pw, dict):
+            STUDENT_PASSWORDS = {
+                str(k).strip().lower(): str(v)
+                for k, v in _parsed_pw.items()
+                if str(k).strip() and isinstance(v, str) and v
+            }
+    except ValueError:
+        pass
 SESSION_TTL_SEC = max(300, int(os.environ.get("SESSION_TTL_SEC", "43200")))
 SESSION_COOKIE_NAME = "ftu_qc_session"
 
@@ -55,9 +79,9 @@ for _cidr in os.environ.get(
             pass
 
 QUERY_HEADER_RE = re.compile(r"^-- === QUERY:\s*([^|]+)\|\s*([^|]+)\|\s*(\w+)\s*===$", re.MULTILINE)
-LOOKUP_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-QUERY_CODE_RE = re.compile(r"^(OP|Q)-\d{2}$")
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+LOOKUP_CODE_RE = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
+QUERY_CODE_RE = re.compile(r"\A(OP|Q)-\d{2}\Z")
+REQUEST_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 PROBE_PATH_RE = re.compile(
     r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc\.php|phpinfo|phpmyadmin|adminer)|(\.(sql|bak|old|orig|swp))$)",
     re.IGNORECASE,

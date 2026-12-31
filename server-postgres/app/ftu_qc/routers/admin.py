@@ -9,7 +9,7 @@ from psycopg import sql as pg_sql
 
 from ..cache import CACHE
 from ..config import DB_DIR
-from ..db import get_conn, is_migrated, parse_queries
+from ..db import classify_db_error, get_conn, is_migrated, parse_queries
 from ..deadlines import compute_deadline_breakdown, load_policies_and_holidays
 
 router = APIRouter(tags=["admin"])
@@ -87,7 +87,7 @@ def run_tests():
                         rec(grp, label, False, "Không chặn được thao tác vi phạm!")
                     except psycopg.Error as e:
                         cur.execute("ROLLBACK TO SAVEPOINT sp_neg")
-                        rec(grp, label, True, str(e).splitlines()[0])
+                        rec(grp, label, True, classify_db_error(e)[1])
                 conn.commit()
 
                 # Deadline Policy Engine tests (T-01..T-06)
@@ -106,7 +106,7 @@ def run_tests():
                     ok_t01a = d1 == "2026-12-30" and bd1["deadline_date"] == "2026-12-30" and sk1 == ["2026-12-26", "2026-12-27"]
                     rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", ok_t01a, f"deadline={d1}, skipped={sk1}")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, str(e).splitlines()[0])
+                    rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, classify_db_error(e)[1])
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t01a")
 
@@ -117,7 +117,7 @@ def run_tests():
                     cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (912, 1, 'T-01b', DATE '2026-12-31')")
                     rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", False, "Không chặn đơn quá hạn 2026-12-31")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, str(e).splitlines()[0])
+                    rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, classify_db_error(e)[1])
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t01b")
 
@@ -133,7 +133,7 @@ def run_tests():
                     ok_t02a = d8 == "2027-01-06" and bd8["deadline_date"] == "2027-01-06" and sk8 == ["2027-01-01", "2027-01-02", "2027-01-03"]
                     rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", ok_t02a, f"deadline={d8}, skipped={sk8}")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, str(e).splitlines()[0])
+                    rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, classify_db_error(e)[1])
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t02a")
 
@@ -144,7 +144,7 @@ def run_tests():
                     cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (914, 8, 'T-02b', DATE '2027-01-07')")
                     rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", False, "Không chặn đơn quá hạn 2027-01-07")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, str(e).splitlines()[0])
+                    rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, classify_db_error(e)[1])
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t02b")
 
@@ -190,7 +190,8 @@ def run_tests():
                     cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (916, 1, 'T-05 early', DATE '2026-12-20')")
                     rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", False, "Không chặn đơn nộp sớm")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in str(e), str(e).splitlines()[0])
+                    _, safe_reason = classify_db_error(e)
+                    rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in safe_reason, safe_reason)
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t05")
 
@@ -200,7 +201,7 @@ def run_tests():
                     cur.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day) VALUES (DATE '2027-04-30', 'Invalid Holiday', 'public_holiday', TRUE)")
                     rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=TRUE)", False, "Không chặn dữ liệu sai!")
                 except psycopg.Error as e:
-                    rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=TRUE)", True, str(e).splitlines()[0])
+                    rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=TRUE)", True, classify_db_error(e)[1])
                 finally:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_t06")
                 conn.commit()

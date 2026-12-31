@@ -20,7 +20,9 @@ if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 
 from ftu_qc import create_app
+from ftu_qc.app_factory import validate_production_config
 from ftu_qc.cache import CACHE, LOGIN_LIMITER, RATE_LIMITER, SESSIONS, RedisResponseCache, SessionManager, SlidingWindowRateLimiter
+from ftu_qc.db import classify_db_error
 from ftu_qc.deadlines import add_working_days, compute_deadline_breakdown
 from ftu_qc.routers.admin import apply_migration, reset_db, run_tests
 from ftu_qc.security import _extract_client_ip
@@ -39,8 +41,10 @@ __all__ = [
     "add_working_days",
     "app",
     "apply_migration",
+    "classify_db_error",
     "compute_deadline_breakdown",
     "create_app",
     "reset_db",
     "run_tests",
+    "validate_production_config",
 ]

@@ -38,9 +38,9 @@ from pathlib import Path
 
 REFERENCE_DATE = "2026-12-26"
 MAX_BODY_BYTES = 65536
-LOOKUP_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-QUERY_CODE_RE = re.compile(r"^(OP|Q)-\d{2}$")
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+LOOKUP_CODE_RE = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
+QUERY_CODE_RE = re.compile(r"\A(OP|Q)-\d{2}\Z")
+REQUEST_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc\.php|phpinfo|phpmyadmin|adminer)|(\.(sql|bak|old|orig|swp))$)", re.IGNORECASE)
 DB_LOCK = threading.Lock()
 BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -2995,6 +2995,27 @@ def generate_mermaid_erd(conn: sqlite3.Connection) -> str:
     return "\n".join(lines)
 
 
+def _safe_sqlite_error(exc: Exception) -> str:
+    """Return fixed static error messages without leaking raw exception/stack text."""
+    raw = str(exc) if exc else ""
+    if "Ngay nop don" in raw:
+        return "BUSINESS_RULE: Ngay nop don khong duoc truoc ngay cong bo diem."
+    if "5 ngay lam viec" in raw:
+        return (
+            "BUSINESS_RULE: Qua thoi han 5 ngay lam viec ke tu ngay cong bo diem "
+            "(khong tinh Thu 7, Chu nhat, ngay nghi le va lich nghi cua Truong)."
+        )
+    if "core_approval" in raw:
+        return "BUSINESS_RULE: Ho so phai duoc phe duyet trong core_approval moi duoc hoan tat."
+    if "UNIQUE constraint" in raw:
+        return "Vi phạm ràng buộc duy nhất (UNIQUE): dữ liệu đã tồn tại."
+    if "FOREIGN KEY constraint" in raw:
+        return "Vi phạm khóa ngoại (FOREIGN KEY): dữ liệu tham chiếu không tồn tại."
+    if "CHECK constraint" in raw:
+        return "Vi phạm ràng buộc kiểm tra (CHECK): giá trị không hợp lệ."
+    return "Thao tác vi phạm ràng buộc toàn vẹn dữ liệu."
+
+
 def run_test_suite() -> dict:
     t0 = time.perf_counter()
     cases = []
@@ -3050,7 +3071,7 @@ def run_test_suite() -> dict:
                     rec(grp, label, False, "Không chặn được thao tác vi phạm!")
                 except sqlite3.IntegrityError as e:
                     conn.rollback()
-                    rec(grp, label, True, str(e))
+                    rec(grp, label, True, _safe_sqlite_error(e))
 
             # 1b. Deadline Policy Engine Tests (T-01..T-06)
             policies_sb, holidays_sb = load_policies_and_holidays(conn)
@@ -3067,7 +3088,7 @@ def run_test_suite() -> dict:
                 ok_t01a = d1 == "2026-12-30" and bd1["deadline_date"] == "2026-12-30" and sk1 == ["2026-12-26", "2026-12-27"]
                 rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", ok_t01a, f"deadline={d1}, skipped={sk1}")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, str(e))
+                rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, _safe_sqlite_error(e))
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t01a")
                 conn.execute("RELEASE SAVEPOINT sp_t01a")
@@ -3079,7 +3100,7 @@ def run_test_suite() -> dict:
                 conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (912, 1, 'T-01b', '2026-12-31')")
                 rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", False, "Không chặn đơn quá hạn 2026-12-31")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, str(e))
+                rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, _safe_sqlite_error(e))
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t01b")
                 conn.execute("RELEASE SAVEPOINT sp_t01b")
@@ -3095,7 +3116,7 @@ def run_test_suite() -> dict:
                 ok_t02a = d8 == "2027-01-06" and bd8["deadline_date"] == "2027-01-06" and sk8 == ["2027-01-01", "2027-01-02", "2027-01-03"]
                 rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", ok_t02a, f"deadline={d8}, skipped={sk8}")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, str(e))
+                rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, _safe_sqlite_error(e))
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t02a")
                 conn.execute("RELEASE SAVEPOINT sp_t02a")
@@ -3107,7 +3128,7 @@ def run_test_suite() -> dict:
                 conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (914, 8, 'T-02b', '2027-01-07')")
                 rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", False, "Không chặn đơn quá hạn 2027-01-07")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, str(e))
+                rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, _safe_sqlite_error(e))
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t02b")
                 conn.execute("RELEASE SAVEPOINT sp_t02b")
@@ -3154,7 +3175,8 @@ def run_test_suite() -> dict:
                 conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (916, 1, 'T-05 early', '2026-12-20')")
                 rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", False, "Không chặn đơn nộp sớm")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in str(e), str(e))
+                safe_reason = _safe_sqlite_error(e)
+                rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in safe_reason, safe_reason)
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t05")
                 conn.execute("RELEASE SAVEPOINT sp_t05")
@@ -3165,7 +3187,7 @@ def run_test_suite() -> dict:
                 conn.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day) VALUES ('2027-04-30', 'Invalid Holiday', 'public_holiday', 1)")
                 rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=1)", False, "Không chặn dữ liệu sai!")
             except sqlite3.IntegrityError as e:
-                rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=1)", True, str(e))
+                rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=1)", True, _safe_sqlite_error(e))
             finally:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_t06")
                 conn.execute("RELEASE SAVEPOINT sp_t06")
@@ -3184,8 +3206,8 @@ def run_test_suite() -> dict:
                 cols = [r["name"] for r in conn.execute("PRAGMA table_info(qc_unit_coordination)").fetchall()]
                 ok = has_tbl and ("is_confidential" in cols)
                 rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", ok, "Đã thêm qc_complaint + is_confidential (NULL)")
-            except Exception as e:
-                rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", False, str(e))
+            except Exception:
+                rec("Migration Mảng 5", "Áp dụng migration_001_complaints.sql", False, "Không thể áp dụng migration Mảng 5.")
 
             # 4. 14 Queries Post-Migration (13 Regression + Q-06)
             for code, title, _, sql in QUERIES:
@@ -3273,8 +3295,7 @@ def make_handler(db_path: Path):
             return "FTU-QC"
 
         def _req_id(self) -> str:
-            raw = self.headers.get("X-Request-ID", "")
-            return raw if REQUEST_ID_RE.match(raw) else uuid.uuid4().hex
+            return uuid.uuid4().hex
 
         def _send_security_headers(self, req_id: str, is_api: bool):
             self.send_header("X-Request-ID", req_id)
@@ -3620,16 +3641,26 @@ def make_handler(db_path: Path):
                         return self._send_json(200, {"rows": rows}, req_id)
 
                     if path == "/api/audit":
+                        try:
+                            limit = int((qs.get("limit", ["100"])[0] or "100").strip())
+                            offset = int((qs.get("offset", ["0"])[0] or "0").strip())
+                        except ValueError:
+                            return self._send_json(400, {"error": "Tham số phân trang không hợp lệ."}, req_id)
+                        if not (1 <= limit <= 500) or not (0 <= offset <= 100000):
+                            return self._send_json(400, {"error": "Tham số limit (1..500) hoặc offset (0..100000) vượt giới hạn."}, req_id)
+                        total = int(conn.execute("SELECT COUNT(*) FROM qc_audit_log").fetchone()[0])
                         rows = rows_to_dicts(
                             conn.execute(
                                 """SELECT l.log_id, l.table_name, l.record_id, l.action,
                                           l.old_value, l.new_value, p.full_name AS changed_by_name, l.changed_at
                                    FROM qc_audit_log l
                                    LEFT JOIN core_person p ON p.person_id = l.changed_by
-                                   ORDER BY l.log_id DESC"""
+                                   ORDER BY l.log_id DESC
+                                   LIMIT ? OFFSET ?""",
+                                (limit, offset),
                             ).fetchall()
                         )
-                        return self._send_json(200, {"rows": rows}, req_id)
+                        return self._send_json(200, {"rows": rows, "total": total, "limit": limit, "offset": offset}, req_id)
 
                     if path == "/api/queries":
                         mig = is_migrated(conn)
@@ -3669,14 +3700,14 @@ def make_handler(db_path: Path):
             req_id = self._req_id()
             try:
                 self._handle_post(req_id)
-            except ForbiddenOriginError as exc:
-                self._send_json(403, {"error": str(exc), "request_id": req_id}, req_id)
-            except PayloadTooLargeError as exc:
-                self._send_json(413, {"error": str(exc), "request_id": req_id}, req_id)
-            except UnsupportedMediaTypeError as exc:
-                self._send_json(415, {"error": str(exc), "request_id": req_id}, req_id)
-            except BadRequestError as exc:
-                self._send_json(400, {"error": str(exc), "request_id": req_id}, req_id)
+            except ForbiddenOriginError:
+                self._send_json(403, {"error": "Forbidden: cross-origin request rejected.", "request_id": req_id}, req_id)
+            except PayloadTooLargeError:
+                self._send_json(413, {"error": "Payload quá lớn (tối đa 64 KB).", "request_id": req_id}, req_id)
+            except UnsupportedMediaTypeError:
+                self._send_json(415, {"error": "Unsupported Media Type: expected application/json.", "request_id": req_id}, req_id)
+            except BadRequestError:
+                self._send_json(400, {"error": "Yêu cầu không hợp lệ.", "request_id": req_id}, req_id)
             except Exception:
                 self._send_json(500, {"error": "Internal server error", "request_id": req_id}, req_id)
 
@@ -3755,7 +3786,7 @@ def make_handler(db_path: Path):
                             return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid, "deadline_date": bd["deadline_date"]}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            msg = str(e)
+                            msg = _safe_sqlite_error(e)
                             return self._send_json(
                                 400,
                                 {
@@ -3810,7 +3841,7 @@ def make_handler(db_path: Path):
                             return self._send_json(200, {"request_id": rid, "complaint_id": cur2.lastrowid}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e)}, req_id)
+                            return self._send_json(400, {"error": _safe_sqlite_error(e)}, req_id)
 
                     if path == "/api/appeals":
                         extra_keys = set(data.keys()) - {"score_id", "reason", "submitted_date"}
@@ -3852,7 +3883,7 @@ def make_handler(db_path: Path):
                             return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid, "deadline_date": bd["deadline_date"]}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            msg = str(e)
+                            msg = _safe_sqlite_error(e)
                             return self._send_json(
                                 400,
                                 {
@@ -3907,7 +3938,7 @@ def make_handler(db_path: Path):
                             return self._send_json(200, {"message": f"Đã hoàn tất hồ sơ #{rid}."}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
+                            return self._send_json(400, {"error": _safe_sqlite_error(e), "sql": sql_preview}, req_id)
 
                     if path.startswith("/api/requests/") and path.endswith("/approve"):
                         parts = path.split("/")
@@ -3948,7 +3979,7 @@ def make_handler(db_path: Path):
                             return self._send_json(200, {"message": f"Đã phê duyệt, cập nhật điểm ({regraded}) và hoàn tất hồ sơ #{rid}."}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e)}, req_id)
+                            return self._send_json(400, {"error": _safe_sqlite_error(e)}, req_id)
 
                     if path == "/api/migrate":
                         apply_sqlite_migration(conn)

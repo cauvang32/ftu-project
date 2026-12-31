@@ -146,8 +146,7 @@ def attach_security_headers(response, request: Request, req_id: str, trusted_pro
 
 async def iso_security_middleware(request: Request, call_next):
     t0 = time.perf_counter()
-    raw_req_id = request.headers.get("x-request-id", "")
-    req_id = raw_req_id if REQUEST_ID_RE.match(raw_req_id) else uuid.uuid4().hex
+    req_id = uuid.uuid4().hex
     request.state.request_id = req_id
     ip, trusted_proxy = client_ip(request)
     path = request.url.path

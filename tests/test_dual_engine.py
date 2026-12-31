@@ -136,6 +136,11 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
 
         audit = client.get("/api/audit").json()
         assert len(audit["rows"]) >= 3
+        assert audit["total"] >= 3
+        audit_p = client.get("/api/audit", params={"limit": 1, "offset": 0}).json()
+        assert len(audit_p["rows"]) == 1
+        assert audit_p["limit"] == 1 and audit_p["offset"] == 0
+        assert client.get("/api/audit", params={"limit": 999}).status_code in (400, 422)
 
         # Pre-migration queries (13 unlocked, Q-06 locked)
         ql = client.get("/api/queries").json()
@@ -189,8 +194,8 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
 
 def _assert_iso_security_controls(base_url: str):
     with httpx.Client(base_url=base_url, timeout=10.0) as client:
-        # 1. Security headers on HTML & API + no server version banner leak
-        home = client.get("/")
+        # 1. Security headers on HTML & API + no server version banner leak + no X-Request-ID reflection
+        home = client.get("/", headers={"X-Request-ID": "client_supplied_12345"})
         assert home.status_code == 200
         for hdr, expected in [
             ("x-content-type-options", "nosniff"),
@@ -202,7 +207,9 @@ def _assert_iso_security_controls(base_url: str):
             assert home.headers.get(hdr) == expected, (hdr, home.headers)
         assert "permissions-policy" in home.headers
         assert "frame-ancestors 'none'" in home.headers.get("content-security-policy", "")
-        assert "x-request-id" in home.headers
+        rid = home.headers.get("x-request-id", "")
+        assert re.fullmatch(r"[0-9a-f]{32}", rid), rid
+        assert rid != "client_supplied_12345"
         srv = home.headers.get("server", "").lower()
         assert "uvicorn" not in srv and "python/" not in srv, srv
 
@@ -457,7 +464,8 @@ def test_init_secrets_script_and_permissions(tmp_path):
     assert env_map["ADMIN_USERNAME"] == "qc_admin"
     assert len(env_map["ADMIN_PASSWORD"]) >= 20
     assert env_map["ADMIN_PASSWORD"] not in {"ftu_qc_admin_change_me", "ftu_qc_demo"}
-    assert env_map["STUDENT_DEMO_PASSWORD"] == "ftu12345"
+    assert env_map["ALLOW_STUDENT_DEMO_LOGIN"] == "false"
+    assert env_map["STUDENT_DEMO_PASSWORD"] == ""
     assert "ADMIN_API_KEY" not in env_map
     assert env_map["ENABLE_DOCS"] == "false"
     assert env_map["ENABLE_HSTS"] == "true"
@@ -558,6 +566,32 @@ def test_server_rate_limiter_and_proxy_ip_extraction():
     )
     assert trusted2 is False
     assert ip2 == "198.51.100.7"
+
+    # 3. Production startup refuses shared student demo password
+    with pytest.raises(RuntimeError):
+        srv.validate_production_config(
+            env_mode="production",
+            database_url="postgresql://ftu_qc:real_pw_12345@db:5432/ftu_qc",
+            redis_url="redis://:real_redis_12345@redis:6379/0",
+            auth_required=True,
+            admin_password="super_strong_admin_password_123",
+            allow_student_demo_login=True,
+            student_demo_password="ftu12345",
+        )
+    srv.validate_production_config(
+        env_mode="production",
+        database_url="postgresql://ftu_qc:real_pw_12345@db:5432/ftu_qc",
+        redis_url="redis://:real_redis_12345@redis:6379/0",
+        auth_required=True,
+        admin_password="super_strong_admin_password_123",
+        allow_student_demo_login=False,
+        student_demo_password="",
+    )
+
+    # 4. Safe DB error classifier never leaks internal stack/path text
+    is_client, msg = srv.classify_db_error(Exception("secret internal path /app/ftu_qc/db.py traceback"))
+    assert is_client is False
+    assert "/app/ftu_qc" not in msg and "secret" not in msg
 
 
 def test_github_workflows_supply_chain_and_windows_x64():
