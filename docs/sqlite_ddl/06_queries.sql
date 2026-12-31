@@ -2,10 +2,13 @@
 SELECT a.appeal_id, r.request_id, i.external_code AS mssv, p.full_name,
        c.course_code, s.original_grade, s.published_at, a.submitted_date,
        CAST(julianday(a.submitted_date) - julianday(s.published_at) AS INTEGER) AS calendar_days,
-       r.status
+       r.status,
+       d.deadline_date,
+       '5 ngày làm việc (trừ T7, CN, lễ)' AS counting_rule
 FROM qc_grade_appeal a
 JOIN fact_request r ON r.request_id = a.request_id
 JOIN ug_exam_score s ON s.score_id = a.score_id
+LEFT JOIN vw_exam_score_deadlines d ON d.score_id = s.score_id
 JOIN ug_class_section cs ON cs.section_id = s.section_id
 JOIN ug_course c ON c.course_id = cs.course_id
 JOIN core_person p ON p.person_id = r.person_id

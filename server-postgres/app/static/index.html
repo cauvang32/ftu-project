@@ -398,6 +398,54 @@
     border-radius: var(--r-sm);
   }
   .chip { font-family: var(--mono); font-size: 11.5px; padding: 2px 7px; border-radius: 3px; background: var(--surface); border: 1px solid var(--border-strong); }
+  .policy-card {
+    padding: 12px 14px;
+    margin: 0 0 12px;
+    background: var(--surface-sub);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--crimson);
+    border-radius: var(--r-sm);
+  }
+  .policy-card-hd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .policy-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .policy-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .policy-pill b { color: var(--ink); }
+  .policy-pill.hl { background: var(--crimson-tint); border-color: var(--crimson-border); color: var(--crimson-dark); }
+  .skip-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink-2);
+  }
+  .skip-chip.public_holiday, .skip-chip.university_break { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); font-weight: 600; }
+  .skip-chip.weekend { background: var(--surface-sub); border-color: var(--border); color: var(--muted); }
+  .skip-chip.compensatory { background: var(--info-bg); border-color: var(--info-border); color: var(--info); font-weight: 600; }
+  .breakdown-box {
+    margin: 12px 0;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+  }
+  .breakdown-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0 8px; font-size: 13px; }
+  .breakdown-arrow { color: var(--muted); font-weight: 700; }
+  tr.row-selected td { background: var(--crimson-tint); }
   .callout { padding: 10px 14px; border-radius: var(--r-sm); margin: 10px 0; font-size: 13px; border: 1px solid; border-left-width: 3px; }
   .callout.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); border-left-color: var(--ok); }
   .callout.err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); border-left-color: var(--err); }
@@ -527,16 +575,24 @@
       <div class="card">
         <div class="card-hd">
           <div class="card-title">Hồ sơ sinh viên &amp; Bảng điểm học kỳ</div>
-          <span class="muted">Học kỳ hiện tại: <code>20261</code> · Thời hạn nộp phúc khảo: <b>05 ngày làm việc</b> kể từ ngày công bố điểm</span>
+          <span class="muted" id="stuDeadlineHeadline">Học kỳ hiện tại: <code>20261</code></span>
         </div>
         <div class="card-bd">
           <div id="stuProfileBar"></div>
-          <div class="field" style="margin-top:10px;">
-            <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
-            <input type="text" id="stuAppealReason" value="" placeholder="Nhập lý do đề nghị phúc khảo (tùy chọn)..." maxlength="500">
+          <div id="stuPolicyBox"></div>
+          <div class="grid-2" style="margin-top:10px;align-items:end;">
+            <div class="field" style="margin:0;">
+              <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
+              <input type="text" id="stuAppealReason" value="" placeholder="Nhập lý do đề nghị phúc khảo (tùy chọn)..." maxlength="500">
+            </div>
+            <div class="field" style="margin:0;">
+              <label for="stuAsOfDate">Ngày nộp / kiểm tra hạn phúc khảo</label>
+              <input type="date" id="stuAsOfDate" value="2026-12-26" onchange="loadStudentPortal()">
+            </div>
           </div>
           <div id="stuScoreMsg"></div>
           <div class="tbl-wrap" id="stuScoreBox"></div>
+          <div id="stuBreakdownBox"></div>
         </div>
       </div>
     </section>
@@ -663,6 +719,14 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">Quy định thời hạn xử lý nghiệp vụ</div>
+          <span class="muted" id="slaPolicyMeta">Đang tải...</span>
+        </div>
+        <div class="card-bd"><div class="tbl-wrap"><table id="slaPolicyTbl"></table></div></div>
+      </div>
+
       <details class="box">
         <summary>
           <span>Sơ đồ cấu trúc dữ liệu (ERD 3NF)</span>
@@ -715,13 +779,16 @@
           <div class="card-title">2. Tra cứu mã định danh &amp; Tiếp nhận đơn tại Một cửa (Edusoft · HRM · AIS)</div>
         </div>
         <div class="card-bd">
+          <div id="staffPolicyBox"></div>
           <div class="row">
-            <input type="text" id="lookupCode" value="" placeholder="Nhập mã Edusoft, mã HRM hoặc FTUGate..." style="width:270px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <input type="text" id="lookupCode" value="" placeholder="Nhập mã Edusoft, mã HRM hoặc FTUGate..." style="width:260px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <label for="submitDate" class="muted" style="font-weight:600;">Ngày tiếp nhận:</label>
+            <input type="date" id="submitDate" value="2026-12-26" onchange="onStaffDateChange()">
             <button class="btn primary" onclick="doLookup()">Tra cứu</button>
-            <span class="muted">Quy định tiếp nhận phúc khảo trong vòng <b>05 ngày làm việc</b> kể từ ngày công bố điểm.</span>
           </div>
           <div id="lookupMsg"></div>
           <div id="lookupResult"></div>
+          <div id="staffBreakdownBox"></div>
         </div>
       </div>
 
@@ -876,8 +943,149 @@ const state = {
   appealFilter: "all",
   queries: [],
   activeQueryCode: null,
-  activeQueryData: null
+  activeQueryData: null,
+  policies: [],
+  holidays: [],
+  stuScores: [],
+  stuSelectedScoreId: null,
+  lookupScores: [],
+  lookupSelectedScoreId: null
 };
+
+const CALENDAR_TYPE_LABELS = {
+  public_holiday: "Nghỉ lễ Quốc gia",
+  university_break: "Lịch nghỉ của Trường",
+  compensatory_workday: "Ngày làm bù"
+};
+
+function fmtShortDate(dateStr) {
+  if (!dateStr || String(dateStr).length < 10) return String(dateStr || "");
+  const parts = String(dateStr).slice(0, 10).split("-");
+  return parts[2] + "/" + parts[1];
+}
+
+function renderPolicyCalloutHtml(policy, holidays) {
+  if (!policy) return "";
+  const isWork = policy.counting_mode === "working_days";
+  const durLabel = `${Number(policy.duration_days)} ${isWork ? "ngày làm việc" : "ngày dương lịch"}`;
+  const startLabel = policy.include_start_date ? "tính từ ngày công bố điểm" : "tính từ ngày sau ngày công bố điểm";
+  const wkndLabel = policy.exclude_weekends ? "Không tính (được trừ ra)" : "Có tính";
+  const holLabel = (policy.exclude_public_holidays || policy.exclude_university_breaks) ? "Không tính (tự động cộng bù)" : "Có tính";
+  const basis = policy.legal_basis || "Quy định hiện hành";
+
+  const holRows = (holidays || []).map(h => `
+    <tr>
+      <td><code>${esc(h.holiday_date)}</code></td>
+      <td><b>${esc(h.holiday_name)}</b></td>
+      <td><span class="skip-chip ${esc(h.is_working_day ? "compensatory" : h.calendar_type)}">${esc(CALENDAR_TYPE_LABELS[h.calendar_type] || h.calendar_type)}</span></td>
+      <td class="muted">${esc(h.note || "")}</td>
+    </tr>`).join("");
+
+  return `
+    <div class="policy-card">
+      <div class="policy-card-hd">
+        <b>Quy định tính thời hạn nộp đơn phúc khảo</b>
+        <span class="tag neutral">Căn cứ: ${esc(basis)}</span>
+      </div>
+      <div class="policy-pills">
+        <span class="policy-pill hl">Thời hạn: <b>${esc(durLabel)}</b> <span>(${esc(startLabel)})</span></span>
+        <span class="policy-pill">Thứ 7 &amp; Chủ nhật: <b>${esc(wkndLabel)}</b></span>
+        <span class="policy-pill">Ngày nghỉ lễ / nghỉ Trường: <b>${esc(holLabel)}</b></span>
+        <span class="policy-pill">Ngày làm bù (nếu có): <b>Có tính theo lịch Nhà trường</b></span>
+      </div>
+      <details class="box" style="margin:10px 0 0;background:var(--surface);">
+        <summary style="padding:7px 12px;font-size:12.5px;">
+          <span>Xem lịch ngày nghỉ lễ &amp; lịch nghỉ Trường đang áp dụng</span>
+          <span class="tag neutral">${(holidays || []).length} ngày</span>
+        </summary>
+        <div class="details-body" style="padding:10px 12px;">
+          <div class="tbl-wrap" style="max-height:220px;">
+            <table>
+              <thead><tr><th>Ngày</th><th>Tên dịp nghỉ / lịch</th><th>Phân loại</th><th>Ghi chú</th></tr></thead>
+              <tbody>${holRows || '<tr><td colspan="4" class="muted">Chưa có ngày nghỉ lễ nào được cấu hình.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </div>`;
+}
+
+function renderDeadlineBreakdownHtml(score, asOfDate) {
+  if (!score) return "";
+  const statusTag = score.deadline_status === "before_publish"
+    ? '<span class="tag processing">Trước ngày công bố</span>'
+    : (score.is_expired ? '<span class="tag need_info">Đã quá hạn</span>' : '<span class="tag completed">Còn hạn</span>');
+
+  const skipped = score.skipped_dates || [];
+  const skipChips = skipped.length
+    ? skipped.map(d => `<span class="skip-chip ${esc(d.type)}">${esc(fmtShortDate(d.date))} (${esc(d.reason)})</span>`).join(" ")
+    : '<span class="muted">Không có ngày nghỉ lễ hoặc cuối tuần nào trong khoảng thời gian này.</span>';
+
+  const comp = score.compensatory_workdays || [];
+  const compLine = comp.length
+    ? `<div style="margin-top:6px;" class="row"><span class="muted">Ngày làm bù được tính:</span> ${comp.map(c => `<span class="skip-chip compensatory">${esc(fmtShortDate(c.date))} (${esc(c.reason)})</span>`).join(" ")}</div>`
+    : "";
+
+  return `
+    <div class="breakdown-box">
+      <div class="row" style="justify-content:space-between;">
+        <b>Chi tiết tính hạn chót — ${esc(score.course_code)} (${esc(score.course_name)})</b>
+        <span class="muted">Đủ <b>${Number(score.counted_working_days || 5)}</b> ngày làm việc · Tổng khoảng cách <b>${Number(score.total_calendar_span || 0)}</b> ngày dương lịch</span>
+      </div>
+      <div class="breakdown-grid">
+        <span>Ngày công bố điểm: <code>${esc(score.published_at)}</code></span>
+        <span class="breakdown-arrow">&rarr;</span>
+        <span>Hạn chót nộp đơn: <code style="background:var(--crimson-tint);color:var(--crimson-dark);font-weight:700;">${esc(score.deadline_date)}</code></span>
+        <span class="breakdown-arrow">&rarr;</span>
+        <span>Trạng thái theo ngày <code>${esc(asOfDate)}</code>: ${statusTag}</span>
+      </div>
+      <div class="row" style="gap:6px;">
+        <span class="muted">Khoảng thời gian này đã tự động bỏ qua <b>${skipped.length}</b> ngày không làm việc:</span>
+        ${skipChips}
+      </div>
+      ${compLine}
+    </div>`;
+}
+
+async function ensurePoliciesLoaded() {
+  try {
+    const d = await API("/api/policies");
+    state.policies = d.policies || [];
+    state.holidays = d.holidays || [];
+    const gp = state.policies.find(p => p.policy_code === "grade_appeal") || state.policies[0];
+    const staffBox = document.getElementById("staffPolicyBox");
+    if (staffBox) staffBox.innerHTML = renderPolicyCalloutHtml(gp, state.holidays);
+    renderSlaPoliciesTable();
+  } catch (_) {}
+}
+
+function renderSlaPoliciesTable() {
+  const tbl = document.getElementById("slaPolicyTbl");
+  const meta = document.getElementById("slaPolicyMeta");
+  if (!tbl) return;
+  const rows = state.policies || [];
+  if (meta) meta.textContent = `${rows.length} quy định đang áp dụng · ${(state.holidays || []).length} ngày nghỉ lễ trong lịch`;
+  if (!rows.length) {
+    tbl.innerHTML = '<tbody><tr><td class="muted">Không có dữ liệu quy định thời hạn.</td></tr></tbody>';
+    return;
+  }
+  const html = "<thead><tr><th>Nghiệp vụ</th><th class=\"num\">Thời hạn</th><th>Cách tính</th><th>Thứ 7 &amp; CN</th><th>Nghỉ lễ / Nghỉ Trường</th><th>Căn cứ</th></tr></thead><tbody>" +
+    rows.map(p => {
+      const isWork = p.counting_mode === "working_days";
+      const modeTag = isWork
+        ? '<span class="tag completed">Ngày làm việc</span>'
+        : '<span class="tag received">Ngày dương lịch</span>';
+      return `<tr>
+        <td><b>${esc(TYPE_LABELS[p.policy_code] || p.policy_code)}</b><div class="muted">${esc(p.policy_summary)}</div></td>
+        <td class="num"><b>${Number(p.duration_days)}</b> ngày</td>
+        <td>${modeTag}</td>
+        <td>${p.exclude_weekends ? "Không tính (trừ ra)" : "Có tính"}</td>
+        <td>${(p.exclude_public_holidays || p.exclude_university_breaks) ? "Không tính (cộng bù)" : "Có tính"}</td>
+        <td><code>${esc(p.legal_basis || "-")}</code></td>
+      </tr>`;
+    }).join("") + "</tbody>";
+  tbl.innerHTML = html;
+}
 
 function esc(v) {
   if (v === null || v === undefined) return '<span class="muted">NULL</span>';
@@ -1031,10 +1239,19 @@ function stuQuerySuffix() {
 
 async function loadStudentPortal(codeOpt) {
   if (codeOpt) state.studentCode = codeOpt;
-  const url = state.authRequired ? "/api/student/me" : ("/api/student/me?code=" + encodeURIComponent(state.studentCode));
-  const d = await API(url);
+  const asOfInput = document.getElementById("stuAsOfDate");
+  const asOf = (asOfInput && asOfInput.value) ? asOfInput.value : "2026-12-26";
+  const baseUrl = state.authRequired ? "/api/student/me?" : ("/api/student/me?code=" + encodeURIComponent(state.studentCode) + "&");
+  const d = await API(baseUrl + "as_of=" + encodeURIComponent(asOf));
   state.studentCode = d.student_code || state.studentCode;
+  state.stuScores = d.scores || [];
   document.getElementById("stuHeaderChip").textContent = `${d.person.full_name} (${state.studentCode})`;
+
+  const pol = d.deadline_policy || null;
+  if (pol) {
+    document.getElementById("stuDeadlineHeadline").innerHTML = `Học kỳ hiện tại: <code>20261</code> · Thời hạn phúc khảo: <b>${Number(pol.duration_days)} ngày làm việc</b> (trừ T7, CN &amp; lễ)`;
+  }
+  document.getElementById("stuPolicyBox").innerHTML = renderPolicyCalloutHtml(pol, d.holidays || []);
 
   const chips = (d.identifiers || []).map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
   document.getElementById("stuProfileBar").innerHTML = `
@@ -1043,21 +1260,11 @@ async function loadStudentPortal(codeOpt) {
       <div class="row">${chips}</div>
     </div>`;
 
-  const scores = d.scores || [];
-  let sHtml = '<table><thead><tr><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn 5 ngày LV</th><th>Nộp phúc khảo</th></tr></thead><tbody>';
-  for (const s of scores) {
-    const badge = s.already_appealed
-      ? '<span class="tag forwarded">Đã nộp đơn</span>'
-      : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-    const btn = s.already_appealed
-      ? '<span class="muted">Đã tiếp nhận</span>'
-      : (s.eligible
-          ? `<button class="btn sm ok" onclick="submitStudentAppeal(${Number(s.score_id)})">Nộp phúc khảo</button>`
-          : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc kể từ ngày công bố điểm">Hết hạn nộp</button>');
-    sHtml += `<tr><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
+  const scores = state.stuScores;
+  if (!scores.some(s => Number(s.score_id) === Number(state.stuSelectedScoreId))) {
+    state.stuSelectedScoreId = scores.length ? Number(scores[0].score_id) : null;
   }
-  sHtml += "</tbody></table>";
-  document.getElementById("stuScoreBox").innerHTML = scores.length ? sHtml : '<div class="muted">Chưa có dữ liệu điểm thi.</div>';
+  renderStudentScoresTable(asOf);
 
   renderTable(document.getElementById("stuAppealsTbl"), d.appeals || []);
   renderTable(document.getElementById("stuDiplomasTbl"), d.diplomas || []);
@@ -1077,21 +1284,61 @@ async function loadStudentPortal(codeOpt) {
   }
 }
 
+function selectStudentScore(scoreId) {
+  state.stuSelectedScoreId = Number(scoreId);
+  const asOf = (document.getElementById("stuAsOfDate").value || "2026-12-26");
+  renderStudentScoresTable(asOf);
+}
+
+function renderStudentScoresTable(asOf) {
+  const scores = state.stuScores || [];
+  let sHtml = '<table><thead><tr><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn chót</th><th>Trạng thái</th><th>Nộp phúc khảo</th></tr></thead><tbody>';
+  for (const s of scores) {
+    const sid = Number(s.score_id);
+    const isSel = sid === Number(state.stuSelectedScoreId);
+    let badge = '<span class="tag completed">Còn hạn</span>';
+    if (s.already_appealed) badge = '<span class="tag forwarded">Đã nộp đơn</span>';
+    else if (s.deadline_status === "before_publish") badge = '<span class="tag processing">Trước ngày công bố</span>';
+    else if (s.is_expired) badge = '<span class="tag need_info">Đã quá hạn</span>';
+
+    let btn = '<span class="muted">Đã tiếp nhận</span>';
+    if (!s.already_appealed) {
+      if (s.eligible) {
+        btn = `<button class="btn sm ok" onclick="event.stopPropagation(); submitStudentAppeal(${sid})">Nộp phúc khảo</button>`;
+      } else if (s.deadline_status === "before_publish") {
+        btn = '<button class="btn sm" disabled title="Chưa đến ngày công bố điểm">Chưa mở nộp</button>';
+      } else {
+        btn = '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc kể từ ngày công bố điểm">Hết hạn nộp</button>';
+      }
+    }
+    const skipCnt = (s.skipped_dates || []).length;
+    const dlCell = `<code>${esc(s.deadline_date)}</code>` + (skipCnt ? `<div class="muted">Bỏ qua ${skipCnt} ngày nghỉ</div>` : "");
+    sHtml += `<tr class="${isSel ? "row-selected" : ""}" style="cursor:pointer;" onclick="selectStudentScore(${sid})"><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${dlCell}</td><td>${badge}</td><td>${btn}</td></tr>`;
+  }
+  sHtml += "</tbody></table>";
+  document.getElementById("stuScoreBox").innerHTML = scores.length ? sHtml : '<div class="muted">Chưa có dữ liệu điểm thi.</div>';
+  const activeScore = scores.find(s => Number(s.score_id) === Number(state.stuSelectedScoreId)) || scores[0] || null;
+  document.getElementById("stuBreakdownBox").innerHTML = renderDeadlineBreakdownHtml(activeScore, asOf);
+}
+
 async function submitStudentAppeal(scoreId) {
   const msg = document.getElementById("stuScoreMsg");
   const reason = (document.getElementById("stuAppealReason").value || "").trim() || "Đề nghị phúc khảo điểm bài thi kết thúc học phần";
+  const subDate = (document.getElementById("stuAsOfDate").value || "2026-12-26");
   msg.innerHTML = "";
   try {
     const res = await API("/api/student/appeals" + stuQuerySuffix(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ score_id: scoreId, reason, submitted_date: "2026-12-26" })
+      body: JSON.stringify({ score_id: scoreId, reason, submitted_date: subDate })
     });
     msg.innerHTML = `<div class="callout ok">Đã gửi đơn phúc khảo #${res.request_id} thành công! Chuyển sang tab <b>Đơn của tôi</b> để theo dõi kết quả.</div>`;
     toast(`Đã nộp đơn phúc khảo #${res.request_id}`, "ok");
     await loadStudentPortal();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Không thể nộp đơn:</b> ${esc(e.message)}</div>`;
+    const p = e.payload || {};
+    const extra = p.deadline_date ? `<div class="muted" style="margin-top:4px;">Công bố: <code>${esc(p.published_at)}</code> · Hạn chót: <code>${esc(p.deadline_date)}</code> · Ngày nộp: <code>${esc(p.submitted_date)}</code></div>` : "";
+    msg.innerHTML = `<div class="callout err"><b>Không thể nộp đơn:</b> ${esc(e.message)}${extra}</div>`;
   }
 }
 
@@ -1177,11 +1424,13 @@ function switchTab(idx, btn) {
   document.getElementById("tab" + idx).classList.add("active");
   if (idx === 0) loadOverview();
   if (idx === 1) {
+    ensurePoliciesLoaded();
     loadAppeals();
     if ((document.getElementById("lookupCode").value || "").trim()) {
       doLookup();
     } else {
       document.getElementById("lookupResult").innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+      document.getElementById("staffBreakdownBox").innerHTML = "";
     }
     loadAudit();
   }
@@ -1227,9 +1476,10 @@ function renderDistBars(containerId, rows, labelMap, useStatusColor) {
 
 async function loadOverview() {
   await loadHealth();
-  const ov = await API("/api/overview");
+  const [ov, erd] = await Promise.all([API("/api/overview"), API("/api/erd")]);
+  await ensurePoliciesLoaded();
   const kpis = [
-    ["Phân hệ dữ liệu", ov.table_count, ov.table_count >= 21 ? "Đầy đủ 5 mảng nghiệp vụ" : "4 mảng nghiệp vụ chính", false],
+    ["Phân hệ dữ liệu", ov.table_count, ov.table_count >= 23 ? "Đầy đủ 5 mảng nghiệp vụ" : "4 mảng nghiệp vụ chính", false],
     ["Tổng hồ sơ tiếp nhận", ov.request_count, "Quản lý tập trung toàn trường", false],
     ["Đơn vị đang trễ hạn", ov.overdue_count, "Cần đôn đốc phản hồi", Number(ov.overdue_count) > 0],
     ["Minh chứng kiểm định", ov.evidence_count, "Dùng chung cho nhiều tiêu chí", false]
@@ -1244,7 +1494,6 @@ async function loadOverview() {
   renderDistBars("statusDist", ov.by_status, STATUS_LABELS, true);
   renderDistBars("typeDist", ov.by_type, TYPE_LABELS, false);
 
-  const erd = await API("/api/erd");
   state.erdRaw = erd.mermaid;
   state.erdParsed = parseMermaidErd(erd.mermaid);
   document.getElementById("erdBox").textContent = erd.mermaid;
@@ -1337,53 +1586,107 @@ function downloadErd() {
 }
 
 /* Staff Appeals & Lookup */
+function onStaffDateChange() {
+  if ((document.getElementById("lookupCode").value || "").trim()) {
+    doLookup();
+  }
+}
+
+function selectLookupScore(scoreId) {
+  state.lookupSelectedScoreId = Number(scoreId);
+  const sel = document.getElementById("scoreSelect");
+  if (sel) sel.value = String(scoreId);
+  renderLookupScoresAndBreakdown();
+}
+
+function renderLookupScoresAndBreakdown() {
+  const scores = state.lookupScores || [];
+  const asOf = (document.getElementById("submitDate").value || "2026-12-26");
+  const tbody = document.getElementById("lookupScoresTbody");
+  if (tbody) {
+    tbody.innerHTML = scores.map(s => {
+      const sid = Number(s.score_id);
+      const isSel = sid === Number(state.lookupSelectedScoreId);
+      let badge = '<span class="tag completed">Còn hạn</span>';
+      if (s.already_appealed) badge = '<span class="tag forwarded">Đã nộp đơn</span>';
+      else if (s.deadline_status === "before_publish") badge = '<span class="tag processing">Trước ngày công bố</span>';
+      else if (s.is_expired) badge = '<span class="tag need_info">Đã quá hạn</span>';
+      const btn = s.already_appealed
+        ? '<span class="muted">Đã tiếp nhận</span>'
+        : `<button class="btn sm ${s.eligible ? "ok" : ""}" onclick="event.stopPropagation(); submitAppeal(${sid})">Tiếp nhận đơn (Một cửa)</button>`;
+      const skipCnt = (s.skipped_dates || []).length;
+      const dlCell = `<code>${esc(s.deadline_date)}</code>` + (skipCnt ? `<div class="muted">Bỏ qua ${skipCnt} ngày nghỉ</div>` : "");
+      return `<tr class="${isSel ? "row-selected" : ""}" style="cursor:pointer;" onclick="selectLookupScore(${sid})"><td class="num">${sid}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${dlCell}</td><td>${badge}</td><td>${btn}</td></tr>`;
+    }).join("");
+  }
+  const activeScore = scores.find(s => Number(s.score_id) === Number(state.lookupSelectedScoreId)) || scores[0] || null;
+  document.getElementById("staffBreakdownBox").innerHTML = renderDeadlineBreakdownHtml(activeScore, asOf);
+}
+
 async function doLookup() {
   const code = document.getElementById("lookupCode").value.trim();
+  const asOf = (document.getElementById("submitDate").value || "2026-12-26");
   const box = document.getElementById("lookupResult");
   const msg = document.getElementById("lookupMsg");
   msg.innerHTML = "";
   if (!code) {
+    state.lookupScores = [];
+    state.lookupSelectedScoreId = null;
     box.innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+    document.getElementById("staffBreakdownBox").innerHTML = "";
     return;
   }
   try {
-    const d = await API("/api/lookup?code=" + encodeURIComponent(code));
+    const d = await API("/api/lookup?code=" + encodeURIComponent(code) + "&as_of=" + encodeURIComponent(asOf));
+    if (d.deadline_policy) {
+      document.getElementById("staffPolicyBox").innerHTML = renderPolicyCalloutHtml(d.deadline_policy, d.holidays || state.holidays);
+    }
     const chips = d.identifiers.map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
     let html = `<div class="id-strip"><div><b>${esc(d.person.full_name)}</b> · <span class="muted">${esc(d.person.email)}</span></div><div class="row">${chips}</div></div>`;
-    if (d.scores.length) {
-      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Điều kiện 5 ngày LV</th><th>Thao tác</th></tr></thead><tbody>`;
-      for (const s of d.scores) {
-        const badge = s.already_appealed ? '<span class="tag forwarded">Đã nộp đơn</span>' : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-        const btn = s.already_appealed
-          ? '<span class="muted">Đã tiếp nhận</span>'
-          : (s.eligible
-              ? `<button class="btn sm ok" onclick="submitAppeal(${Number(s.score_id)})">Tiếp nhận đơn (Một cửa)</button>`
-              : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc">Hết hạn nộp</button>');
-        html += `<tr><td class="num">${Number(s.score_id)}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
+    state.lookupScores = d.scores || [];
+    if (state.lookupScores.length) {
+      if (!state.lookupScores.some(s => Number(s.score_id) === Number(state.lookupSelectedScoreId))) {
+        state.lookupSelectedScoreId = Number(state.lookupScores[0].score_id);
       }
-      html += "</tbody></table></div>";
+      const opts = state.lookupScores.map(s => `<option value="${Number(s.score_id)}" ${Number(s.score_id) === Number(state.lookupSelectedScoreId) ? "selected" : ""}>#${Number(s.score_id)} · ${esc(s.course_code)} — Công bố ${esc(s.published_at)} (Hạn ${esc(s.deadline_date)})</option>`).join("");
+      html += `<div class="row" style="margin:8px 0;"><label for="scoreSelect" class="muted" style="font-weight:600;">Xem phân tích hạn cho học phần:</label><select id="scoreSelect" onchange="selectLookupScore(this.value)">${opts}</select></div>`;
+      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Hạn chót</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="lookupScoresTbody"></tbody></table></div>`;
+    } else {
+      state.lookupSelectedScoreId = null;
     }
     box.innerHTML = html;
+    renderLookupScoresAndBreakdown();
   } catch (e) {
+    state.lookupScores = [];
+    state.lookupSelectedScoreId = null;
     box.innerHTML = "";
+    document.getElementById("staffBreakdownBox").innerHTML = "";
     msg.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
   }
 }
 
 async function submitAppeal(scoreId) {
   const msg = document.getElementById("lookupMsg");
+  const subDate = (document.getElementById("submitDate").value || "2026-12-26");
   try {
     const res = await API("/api/appeals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ score_id: scoreId, reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần", submitted_date: "2026-12-26" })
+      body: JSON.stringify({ score_id: scoreId, reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần", submitted_date: subDate })
     });
-    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo #${res.request_id} (appeal_id=${res.appeal_id}).</div>`;
+    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo #${res.request_id} (hạn chót: <code>${esc(res.deadline_date || "")}</code>).</div>`;
     toast(`Đã nộp đơn #${res.request_id}`, "ok");
     await doLookup();
     await loadAppeals();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Không thể tiếp nhận đơn:</b> ${esc(e.message)}</div>`;
+    const p = e.payload || {};
+    const skipStr = (p.skipped_dates || []).length
+      ? " · Đã bỏ qua: " + p.skipped_dates.map(d => `${fmtShortDate(d.date)} (${d.reason})`).join(", ")
+      : "";
+    const detailLine = p.deadline_date
+      ? `<div class="muted" style="margin-top:4px;">Ngày công bố: <code>${esc(p.published_at)}</code> · Hạn chót: <code>${esc(p.deadline_date)}</code> · Ngày nộp: <code>${esc(p.submitted_date)}</code>${esc(skipStr)}</div>`
+      : "";
+    msg.innerHTML = `<div class="callout err"><b>Không thể tiếp nhận đơn:</b> ${esc(e.message)}${detailLine}</div>`;
   }
 }
 

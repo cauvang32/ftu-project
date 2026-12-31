@@ -12,6 +12,23 @@ INSERT INTO core_term(term, year, semester) VALUES
   ('20261', 2026, 1),
   ('20262', 2026, 2);
 
+INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day, note) VALUES
+  ('2026-09-02', 'Quốc khánh 2/9',           'public_holiday', 0, 'Nghỉ lễ theo Bộ luật Lao động'),
+  ('2027-01-01', 'Tết Dương lịch 2027',      'public_holiday', 0, 'Nghỉ lễ Quốc gia đầu năm dương lịch'),
+  ('2027-02-06', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-07', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-08', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-09', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-10', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-11', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-12', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi');
+
+INSERT INTO core_deadline_policy(policy_code, unit_id, duration_days, counting_mode, exclude_weekends, exclude_public_holidays, exclude_university_breaks, include_start_date, policy_summary, legal_basis) VALUES
+  ('grade_appeal',   1, 5,  'working_days',  1, 1, 1, 0, '5 ngày làm việc kể từ ngày công bố điểm (không tính Thứ 7, Chủ nhật, ngày nghỉ lễ Quốc gia và lịch nghỉ của Trường)', 'QĐ 1641/QĐ-ĐHNT'),
+  ('diploma_verify', 1, 3,  'working_days',  1, 1, 1, 0, '3 ngày làm việc kể từ ngày tiếp nhận đủ hồ sơ xác minh văn bằng, chứng chỉ (không tính cuối tuần và ngày nghỉ lễ)',   'Quy trình Một cửa FTU'),
+  ('legal_review',   1, 7,  'working_days',  1, 1, 1, 0, '7 ngày làm việc cho rà soát tính hợp hiến, hợp pháp quy chế, hợp đồng và MOU (không tính cuối tuần và ngày nghỉ lễ)',  'Quy chế Pháp chế FTU'),
+  ('complaint',      1, 15, 'calendar_days', 0, 0, 0, 0, '15 ngày dương lịch kể từ ngày tiếp nhận đơn phản ánh, khiếu nại (tính liên tục cả Thứ 7, Chủ nhật và ngày lễ)',       'Luật Khiếu nại');
+
 INSERT INTO core_person(person_id, full_name, birth_date, email, person_role) VALUES
   (1,  'Nguyễn Minh Anh',    '2005-03-14', '2311110001@ftu.edu.vn', 'student'),
   (2,  'Trần Đức Huy',       '2005-07-22', '2311110002@ftu.edu.vn', 'student'),
@@ -68,7 +85,8 @@ INSERT INTO ug_exam_score(score_id, student_id, section_id, exam_kind, original_
   (4, 2, 2, 'final_exam', 5.75, '2026-12-22'),
   (5, 3, 3, 'final_exam', 7.00, '2026-12-23'),
   (6, 4, 4, 'thesis',     8.00, '2026-12-22'),
-  (7, 3, 1, 'final_exam', 8.50, '2026-12-23');
+  (7, 3, 1, 'final_exam', 8.50, '2026-12-23'),
+  (8, 1, 3, 'final_exam', 7.75, '2026-12-29');
 
 INSERT INTO ug_diploma(diploma_id, serial_no, student_id, program_id, grad_year, degree_type) VALUES
   (1, 'FTU-2025-CN-00142',    4, 2, 2025, 'bachelor'),

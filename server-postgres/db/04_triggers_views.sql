@@ -1,31 +1,98 @@
--- Layer 4: Hàm ngày làm việc + 4 Trigger PL/pgSQL + 2 View theo dõi
+-- Layer 4: Hàm tính thời hạn (có cuối tuần, nghỉ lễ, làm bù) + 4 Trigger PL/pgSQL + 3 View theo dõi
 
-CREATE OR REPLACE FUNCTION fn_add_working_days(p_start DATE, p_days INTEGER)
+CREATE OR REPLACE FUNCTION fn_compute_deadline(p_start DATE, p_policy_code TEXT)
 RETURNS DATE
 LANGUAGE plpgsql
-IMMUTABLE
+STABLE
 AS $$
 DECLARE
-    v_date  DATE := p_start;
-    v_added INTEGER := 0;
+    v_policy   core_deadline_policy%ROWTYPE;
+    v_date     DATE;
+    v_counted  INTEGER := 0;
+    v_step     INTEGER := 0;
+    v_cal_type TEXT;
+    v_is_work  BOOLEAN;
+    v_counts   BOOLEAN;
 BEGIN
-    WHILE v_added < p_days LOOP
-        v_date := v_date + 1;
-        IF EXTRACT(ISODOW FROM v_date) NOT IN (6, 7) THEN
-            v_added := v_added + 1;
+    SELECT * INTO v_policy
+    FROM core_deadline_policy
+    WHERE policy_code = p_policy_code;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Không tìm thấy chính sách thời hạn policy_code=%', p_policy_code
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    IF v_policy.include_start_date THEN
+        v_date := p_start;
+    ELSE
+        v_date := p_start + 1;
+    END IF;
+
+    LOOP
+        v_step := v_step + 1;
+        IF v_step > 120 THEN
+            RAISE EXCEPTION 'Vượt giới hạn tính toán ngày làm việc cho policy_code=%', p_policy_code;
         END IF;
+
+        IF v_policy.counting_mode = 'calendar_days' THEN
+            v_counts := TRUE;
+        ELSE
+            SELECT calendar_type, is_working_day
+            INTO v_cal_type, v_is_work
+            FROM core_holiday
+            WHERE holiday_date = v_date;
+
+            IF FOUND THEN
+                IF v_cal_type = 'compensatory_workday' AND v_is_work THEN
+                    v_counts := TRUE;
+                ELSIF v_cal_type = 'public_holiday' AND v_policy.exclude_public_holidays THEN
+                    v_counts := FALSE;
+                ELSIF v_cal_type = 'university_break' AND v_policy.exclude_university_breaks THEN
+                    v_counts := FALSE;
+                ELSE
+                    v_counts := NOT (v_policy.exclude_weekends AND EXTRACT(ISODOW FROM v_date) IN (6, 7));
+                END IF;
+            ELSE
+                v_counts := NOT (v_policy.exclude_weekends AND EXTRACT(ISODOW FROM v_date) IN (6, 7));
+            END IF;
+        END IF;
+
+        IF v_counts THEN
+            v_counted := v_counted + 1;
+            IF v_counted >= v_policy.duration_days THEN
+                RETURN v_date;
+            END IF;
+        END IF;
+
+        v_date := v_date + 1;
     END LOOP;
-    RETURN v_date;
 END;
 $$;
+
+CREATE OR REPLACE VIEW vw_exam_score_deadlines AS
+SELECT
+    s.score_id,
+    s.student_id,
+    s.section_id,
+    s.published_at,
+    p.policy_code,
+    p.duration_days,
+    p.counting_mode,
+    p.policy_summary,
+    p.legal_basis,
+    fn_compute_deadline(s.published_at, p.policy_code) AS deadline_date
+FROM ug_exam_score s
+JOIN core_deadline_policy p ON p.policy_code = 'grade_appeal';
 
 CREATE OR REPLACE FUNCTION fn_trg_appeal_5_working_days()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_pub DATE;
-    v_due DATE;
+    v_pub            DATE;
+    v_due            DATE;
+    v_policy_summary TEXT;
 BEGIN
     SELECT published_at INTO v_pub
     FROM ug_exam_score
@@ -37,13 +104,18 @@ BEGIN
     END IF;
 
     IF NEW.submitted_date < v_pub THEN
-        RAISE EXCEPTION 'BUSINESS_RULE: Ngay nop don khong duoc truoc ngay cong bo diem'
+        RAISE EXCEPTION 'BUSINESS_RULE: Ngay nop don (%) khong duoc truoc ngay cong bo diem (%)', NEW.submitted_date, v_pub
             USING ERRCODE = 'check_violation';
     END IF;
 
-    v_due := fn_add_working_days(v_pub, 5);
+    SELECT policy_summary INTO v_policy_summary
+    FROM core_deadline_policy
+    WHERE policy_code = 'grade_appeal';
+
+    v_due := fn_compute_deadline(v_pub, 'grade_appeal');
     IF NEW.submitted_date > v_due THEN
-        RAISE EXCEPTION 'BUSINESS_RULE: Qua thoi han 5 ngay lam viec ke tu ngay cong bo diem'
+        RAISE EXCEPTION 'BUSINESS_RULE: Qua thoi han 5 ngay lam viec (cong bo: %, han chot: %, ngay nop: %). Quy dinh: %',
+            v_pub, v_due, NEW.submitted_date, COALESCE(v_policy_summary, '5 ngày làm việc không tính cuối tuần và ngày nghỉ lễ')
             USING ERRCODE = 'check_violation';
     END IF;
 

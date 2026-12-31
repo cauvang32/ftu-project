@@ -58,6 +58,25 @@ TERMS = [
     ("20261", 2026, 1), ("20262", 2026, 2),
 ]
 
+HOLIDAYS = [
+    ("2026-09-02", "Quốc khánh 2/9",           "public_holiday", 0, "Nghỉ lễ theo Bộ luật Lao động"),
+    ("2027-01-01", "Tết Dương lịch 2027",      "public_holiday", 0, "Nghỉ lễ Quốc gia đầu năm dương lịch"),
+    ("2027-02-06", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-07", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-08", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-09", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-10", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-11", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+    ("2027-02-12", "Nghỉ Tết Nguyên đán 2027", "public_holiday", 0, "Lịch nghỉ Tết Âm lịch Đinh Mùi"),
+]
+
+DEADLINE_POLICIES = [
+    ("grade_appeal",   1, 5,  "working_days",  1, 1, 1, 0, "5 ngày làm việc kể từ ngày công bố điểm (không tính Thứ 7, Chủ nhật, ngày nghỉ lễ Quốc gia và lịch nghỉ của Trường)", "QĐ 1641/QĐ-ĐHNT"),
+    ("diploma_verify", 1, 3,  "working_days",  1, 1, 1, 0, "3 ngày làm việc kể từ ngày tiếp nhận đủ hồ sơ xác minh văn bằng, chứng chỉ (không tính cuối tuần và ngày nghỉ lễ)",   "Quy trình Một cửa FTU"),
+    ("legal_review",   1, 7,  "working_days",  1, 1, 1, 0, "7 ngày làm việc cho rà soát tính hợp hiến, hợp pháp quy chế, hợp đồng và MOU (không tính cuối tuần và ngày nghỉ lễ)",  "Quy chế Pháp chế FTU"),
+    ("complaint",      1, 15, "calendar_days", 0, 0, 0, 0, "15 ngày dương lịch kể từ ngày tiếp nhận đơn phản ánh, khiếu nại (tính liên tục cả Thứ 7, Chủ nhật và ngày lễ)",       "Luật Khiếu nại"),
+]
+
 PROGRAMS = [
     (1, "IB-CLC",   "Kinh doanh quốc tế CLC (FIBAA)", 6),
     (2, "FIN-STD",  "Tài chính - Ngân hàng chuẩn (MOET)", 5),
@@ -83,12 +102,20 @@ COURSES = [
 ]
 
 
-def add_working_days(start: dt.date, days: int) -> dt.date:
+def add_working_days(start: dt.date, days: int, holidays: list | None = None) -> dt.date:
+    hol_rows = holidays if holidays is not None else HOLIDAYS
+    non_work = {h[0] for h in hol_rows if h[2] in ("public_holiday", "university_break") and not h[3]}
+    comp_work = {h[0] for h in hol_rows if h[2] == "compensatory_workday" and h[3]}
     cur = start
     added = 0
     while added < days:
         cur += dt.timedelta(days=1)
-        if cur.weekday() < 5:
+        iso = cur.isoformat()
+        if iso in comp_work:
+            added += 1
+        elif iso in non_work:
+            continue
+        elif cur.weekday() < 5:
             added += 1
     return cur
 
@@ -111,6 +138,8 @@ def generate_dataset(scale: str = "medium", seed: int = 313, include_complaints:
     data = {
         "core_unit": list(UNITS),
         "core_term": list(TERMS),
+        "core_holiday": list(HOLIDAYS),
+        "core_deadline_policy": list(DEADLINE_POLICIES),
         "core_person": [],
         "core_identifier": [],
         "ug_program": list(PROGRAMS),
@@ -202,10 +231,11 @@ def generate_dataset(scale: str = "medium", seed: int = 313, include_complaints:
         score_id += 1
         return cur
 
-    # Giữ cố định 2 đầu điểm cho SV #1 (Edusoft 2311110001): 1 còn hạn (2026-12-23) + 1 quá hạn (2026-12-01)
+    # Giữ cố định 3 đầu điểm cho SV #1 (Edusoft 2311110001): còn hạn (2026-12-23), quá hạn (2026-12-01), xuyên Tết (2026-12-29)
     sec_20261 = [s[0] for s in data["ug_class_section"] if s[3] == "20261"]
     add_score(student_ids[0], sec_20261[0], "final_exam", 7.25, dt.date(2026, 12, 23))
     add_score(student_ids[0], sec_20261[2], "final_exam", 6.50, dt.date(2026, 12, 1))
+    add_score(student_ids[0], sec_20261[4], "final_exam", 7.75, dt.date(2026, 12, 29))
 
     while len(data["ug_exam_score"]) < cfg["scores"]:
         st = rng.choice(student_ids)
@@ -285,7 +315,7 @@ def generate_dataset(scale: str = "medium", seed: int = 313, include_complaints:
         data["qc_unit_coordination"].append((coord_id, r_id, target_unit, summary, due_dt, resp_dt, reminders, channel))
         coord_id += 1
 
-    candidate_scores = [s for s in data["ug_exam_score"] if s[0] not in (1, 2)]
+    candidate_scores = [s for s in data["ug_exam_score"] if s[0] not in (1, 2, 3)]
     rng.shuffle(candidate_scores)
     appeal_scores = candidate_scores[: cfg["appeals"]]
     statuses_cycle = ["completed", "forwarded", "received", "processing", "need_info"]
@@ -417,6 +447,8 @@ def format_bulk_sql(data: dict, dialect: str = "postgres") -> str:
     order = [
         ("core_unit", "(unit_id, unit_code, unit_name)"),
         ("core_term", "(term, year, semester)"),
+        ("core_holiday", "(holiday_date, holiday_name, calendar_type, is_working_day, note)"),
+        ("core_deadline_policy", "(policy_code, unit_id, duration_days, counting_mode, exclude_weekends, exclude_public_holidays, exclude_university_breaks, include_start_date, policy_summary, legal_basis)"),
         ("core_person", "(person_id, full_name, birth_date, email, person_role)"),
         ("core_identifier", "(identifier_id, person_id, system_name, external_code)"),
         ("ug_program", "(program_id, program_code, program_name, faculty_id)"),
@@ -448,8 +480,14 @@ def format_bulk_sql(data: dict, dialect: str = "postgres") -> str:
             vals_sql = []
             for r in chunk:
                 row_items = list(r)
-                if tbl == "qc_complaint" and dialect == "postgres":
-                    row_items[3] = bool(row_items[3])
+                if dialect == "postgres":
+                    if tbl == "qc_complaint":
+                        row_items[3] = bool(row_items[3])
+                    elif tbl == "core_holiday":
+                        row_items[3] = bool(row_items[3])
+                    elif tbl == "core_deadline_policy":
+                        for b_idx in (4, 5, 6, 7):
+                            row_items[b_idx] = bool(row_items[b_idx])
                 vals_sql.append("(" + ", ".join(sql_quote(x) for x in row_items) + ")")
             lines.append(f"INSERT INTO {tbl}{cols} VALUES\n  " + ",\n  ".join(vals_sql) + ";")
 
@@ -572,6 +610,52 @@ def run_sqlite_pipeline(db_path: Path, scale: str, seed: int, verify: bool, benc
                 conn.rollback()
                 check(label, True, str(e))
 
+        # 6 Holiday & Deadline Policy verification cases (T-01..T-04, T-06)
+        d1 = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1").fetchone()["deadline_date"]
+        check("T-01: Weekend window (2026-12-23 -> 2026-12-30)", d1 == "2026-12-30", f"deadline={d1}")
+
+        d3 = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 3").fetchone()["deadline_date"]
+        check("T-02a: Holiday crossing (2026-12-29 -> 2027-01-06)", d3 == "2027-01-06", f"deadline={d3}")
+
+        try:
+            conn.execute("SAVEPOINT sp_t02b")
+            conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, term, type, status) VALUES (99003, 1, 1, '20261', 'grade_appeal', 'received')")
+            conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (99003, 3, 'Holiday expired', '2027-01-07')")
+            check("T-02b: Holiday crossing expired (2027-01-07 blocked)", False, "Không chặn 2027-01-07")
+        except sqlite3.IntegrityError as e:
+            check("T-02b: Holiday crossing expired (2027-01-07 blocked)", True, str(e))
+        finally:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_t02b")
+            conn.execute("RELEASE SAVEPOINT sp_t02b")
+
+        try:
+            conn.execute("SAVEPOINT sp_t03")
+            conn.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day, note) VALUES ('2027-01-02', 'Làm bù Thứ 7', 'compensatory_workday', 1, 'Test')")
+            d3_comp = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 3").fetchone()["deadline_date"]
+            check("T-03: Compensatory workday override (2027-01-02 -> 2027-01-05)", d3_comp == "2027-01-05", f"deadline={d3_comp}")
+        finally:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_t03")
+            conn.execute("RELEASE SAVEPOINT sp_t03")
+
+        try:
+            conn.execute("SAVEPOINT sp_t04")
+            conn.execute("UPDATE core_deadline_policy SET counting_mode = 'calendar_days' WHERE policy_code = 'grade_appeal'")
+            d1_cal = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1").fetchone()["deadline_date"]
+            check("T-04: Calendar-day policy mode (2026-12-23 -> 2026-12-28)", d1_cal == "2026-12-28", f"deadline={d1_cal}")
+        finally:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_t04")
+            conn.execute("RELEASE SAVEPOINT sp_t04")
+
+        try:
+            conn.execute("SAVEPOINT sp_t06")
+            conn.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day) VALUES ('2027-04-30', 'Invalid', 'public_holiday', 1)")
+            check("T-06: core_holiday CHECK integrity", False, "Không chặn public_holiday + is_working_day=1")
+        except sqlite3.IntegrityError as e:
+            check("T-06: core_holiday CHECK integrity", True, str(e))
+        finally:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_t06")
+            conn.execute("RELEASE SAVEPOINT sp_t06")
+
         for code, _, req_mig, sql in mod.QUERIES:
             if req_mig:
                 continue
@@ -634,7 +718,7 @@ def run_postgres_pipeline(dsn: str, scale: str, seed: int, verify: bool, benchma
                 qc_evidence_criterion, qc_evidence, qc_accreditation_criterion,
                 qc_diploma_verification, qc_grade_appeal, core_approval, fact_request,
                 ug_diploma, ug_exam_score, ug_class_section, ug_course, ug_program,
-                core_identifier, core_person, core_term, core_unit
+                core_identifier, core_person, core_deadline_policy, core_holiday, core_term, core_unit
             RESTART IDENTITY CASCADE;
         """)
         conn.execute(bulk_sql)

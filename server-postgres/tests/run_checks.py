@@ -24,7 +24,7 @@ def _json_req(opener, url: str, method: str = "GET", payload: dict | None = None
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Chạy bộ kiểm thử 32 ca cho bản PostgreSQL Server")
+    parser = argparse.ArgumentParser(description="Chạy bộ kiểm thử 40 ca cho bản PostgreSQL Server")
     parser.add_argument("--url", default=os.environ.get("API_URL", "http://127.0.0.1:8313/api/tests"))
     args = parser.parse_args()
 

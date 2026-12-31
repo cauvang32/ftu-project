@@ -8,6 +8,25 @@ erDiagram
         TEXT comment
         TEXT decided_at
     }
+    core_deadline_policy {
+        TEXT policy_code "PK"
+        INTEGER unit_id "FK"
+        INTEGER duration_days
+        TEXT counting_mode
+        INTEGER exclude_weekends
+        INTEGER exclude_public_holidays
+        INTEGER exclude_university_breaks
+        INTEGER include_start_date
+        TEXT policy_summary
+        TEXT legal_basis
+    }
+    core_holiday {
+        TEXT holiday_date "PK"
+        TEXT holiday_name
+        TEXT calendar_type
+        INTEGER is_working_day
+        TEXT note
+    }
     core_identifier {
         INTEGER identifier_id "PK"
         INTEGER person_id "FK"
@@ -167,6 +186,7 @@ erDiagram
     core_term ||--o{ fact_request : "term"
     core_term ||--o{ ug_class_section : "term"
     core_unit ||--o{ core_approval : "unit_id"
+    core_unit ||--o{ core_deadline_policy : "unit_id"
     core_unit ||--o{ fact_request : "unit_id"
     core_unit ||--o{ qc_evidence : "owner_unit_id"
     core_unit ||--o{ qc_internal_audit : "target_unit_id"

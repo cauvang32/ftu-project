@@ -50,3 +50,27 @@ CREATE TABLE core_approval (
     comment     TEXT,
     decided_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE core_holiday (
+    holiday_date   DATE PRIMARY KEY,
+    holiday_name   TEXT NOT NULL,
+    calendar_type  TEXT NOT NULL CHECK (calendar_type IN ('public_holiday', 'university_break', 'compensatory_workday')),
+    is_working_day BOOLEAN NOT NULL DEFAULT FALSE,
+    note           TEXT,
+    CHECK ((calendar_type = 'compensatory_workday' AND is_working_day = TRUE) OR (calendar_type <> 'compensatory_workday' AND is_working_day = FALSE))
+);
+
+CREATE TABLE core_deadline_policy (
+    policy_code               TEXT PRIMARY KEY,
+    unit_id                   INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    duration_days             INTEGER NOT NULL CHECK (duration_days > 0),
+    counting_mode             TEXT NOT NULL CHECK (counting_mode IN ('working_days', 'calendar_days')),
+    exclude_weekends          BOOLEAN NOT NULL,
+    exclude_public_holidays   BOOLEAN NOT NULL,
+    exclude_university_breaks BOOLEAN NOT NULL,
+    include_start_date        BOOLEAN NOT NULL DEFAULT FALSE,
+    policy_summary            TEXT NOT NULL,
+    legal_basis               TEXT
+);
+
+CREATE INDEX ix_core_holiday_type ON core_holiday(calendar_type, is_working_day);

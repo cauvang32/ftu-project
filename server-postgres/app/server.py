@@ -96,7 +96,7 @@ PROBE_PATH_RE = re.compile(r"(^/(\.env|\.git|wp-admin|wp-login|wp-content|xmlrpc
 
 ALLOWED_METHODS = {"GET", "HEAD", "POST", "OPTIONS"}
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/me", "/api/auth/login", "/api/auth/logout"}
-STUDENT_API_PATHS = {"/api/student/me", "/api/student/appeals", "/api/student/complaints"}
+STUDENT_API_PATHS = {"/api/student/me", "/api/student/appeals", "/api/student/complaints", "/api/policies"}
 
 # Structured JSON logger (ISO/IEC 27001 A.8.15)
 logger = logging.getLogger("ftu_qc.security")
@@ -526,10 +526,17 @@ def _client_ip(request: Request) -> tuple[str, bool]:
     )
 
 
-def _db_error_response(exc: psycopg.Error, req_id: str, sql_preview: Optional[str] = None) -> JSONResponse:
+def _db_error_response(
+    exc: psycopg.Error,
+    req_id: str,
+    sql_preview: Optional[str] = None,
+    extra: Optional[dict[str, Any]] = None,
+) -> JSONResponse:
     msg = str(exc).splitlines()[0] if str(exc) else "Database constraint violation"
     if isinstance(exc, psycopg.errors.IntegrityError) or "BUSINESS_RULE:" in msg:
-        body: dict[str, Any] = {"error": msg, "request_id": req_id}
+        body: dict[str, Any] = {"error": msg, "detail": msg, "request_id": req_id}
+        if extra:
+            body.update(extra)
         if sql_preview and ENV_MODE != "production":
             body["sql"] = sql_preview
         return JSONResponse(status_code=400, content=body)
@@ -744,6 +751,148 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 def get_conn():
     return psycopg.connect(DATABASE_URL, connect_timeout=5, options="-c statement_timeout=10000")
+
+
+def _normalize_policy(row: dict) -> dict:
+    return {
+        "policy_code": row["policy_code"],
+        "unit_id": int(row["unit_id"]),
+        "duration_days": int(row["duration_days"]),
+        "counting_mode": row["counting_mode"],
+        "exclude_weekends": bool(row["exclude_weekends"]),
+        "exclude_public_holidays": bool(row["exclude_public_holidays"]),
+        "exclude_university_breaks": bool(row["exclude_university_breaks"]),
+        "include_start_date": bool(row["include_start_date"]),
+        "policy_summary": row["policy_summary"],
+        "legal_basis": row.get("legal_basis"),
+    }
+
+
+def _normalize_holiday(row: dict) -> dict:
+    hdate = row["holiday_date"]
+    if isinstance(hdate, dt.date):
+        hdate = hdate.isoformat()
+    return {
+        "holiday_date": str(hdate),
+        "holiday_name": row["holiday_name"],
+        "calendar_type": row["calendar_type"],
+        "is_working_day": bool(row["is_working_day"]),
+        "note": row.get("note"),
+    }
+
+
+def compute_deadline_breakdown(start_date: Any, policy: dict, holidays: list[dict]) -> dict:
+    start_dt = dt.date.fromisoformat(str(start_date)) if not isinstance(start_date, dt.date) else start_date
+    pol = _normalize_policy(policy)
+    hol_map = {h["holiday_date"]: _normalize_holiday(h) for h in holidays}
+
+    duration = pol["duration_days"]
+    counting_mode = pol["counting_mode"]
+    d = start_dt if pol["include_start_date"] else (start_dt + dt.timedelta(days=1))
+    counted = 0
+    step = 0
+    skipped_dates: list[dict] = []
+    compensatory_workdays: list[dict] = []
+
+    while counted < duration and step < 120:
+        step += 1
+        d_iso = d.isoformat()
+        wd = d.weekday()
+        hol = hol_map.get(d_iso)
+        counts = True
+        skip_type = None
+        skip_reason = None
+
+        if counting_mode == "working_days":
+            if hol and hol["calendar_type"] == "compensatory_workday" and hol["is_working_day"]:
+                counts = True
+                if wd >= 5:
+                    compensatory_workdays.append({"date": d_iso, "reason": hol["holiday_name"]})
+            elif hol and hol["calendar_type"] == "public_holiday" and pol["exclude_public_holidays"]:
+                counts = False
+                skip_type = "public_holiday"
+                skip_reason = hol["holiday_name"]
+            elif hol and hol["calendar_type"] == "university_break" and pol["exclude_university_breaks"]:
+                counts = False
+                skip_type = "university_break"
+                skip_reason = hol["holiday_name"]
+            elif wd >= 5 and pol["exclude_weekends"]:
+                counts = False
+                skip_type = "weekend"
+                skip_reason = "Cuối tuần (Thứ 7)" if wd == 5 else "Cuối tuần (Chủ nhật)"
+
+        if counts:
+            counted += 1
+            if counted >= duration:
+                break
+        else:
+            skipped_dates.append({"date": d_iso, "type": skip_type, "reason": skip_reason})
+        d += dt.timedelta(days=1)
+
+    return {
+        "deadline_date": d.isoformat(),
+        "skipped_dates": skipped_dates,
+        "compensatory_workdays": compensatory_workdays,
+        "counted_working_days": counted,
+        "total_calendar_span": (d - start_dt).days,
+    }
+
+
+def _load_policies_and_holidays(cur) -> tuple[list[dict], list[dict]]:
+    cur.execute(
+        """SELECT policy_code, unit_id, duration_days, counting_mode,
+                  exclude_weekends, exclude_public_holidays, exclude_university_breaks,
+                  include_start_date, policy_summary, legal_basis
+           FROM core_deadline_policy
+           ORDER BY CASE policy_code
+               WHEN 'grade_appeal' THEN 1
+               WHEN 'diploma_verify' THEN 2
+               WHEN 'legal_review' THEN 3
+               WHEN 'complaint' THEN 4
+               ELSE 9
+           END, policy_code"""
+    )
+    policies = [_normalize_policy(r) for r in fetch_dicts(cur)]
+    cur.execute(
+        """SELECT holiday_date, holiday_name, calendar_type, is_working_day, note
+           FROM core_holiday
+           ORDER BY holiday_date"""
+    )
+    holidays = [_normalize_holiday(r) for r in fetch_dicts(cur)]
+    return policies, holidays
+
+
+def _parse_as_of(as_of: Optional[str]) -> dt.date:
+    if not as_of:
+        return REFERENCE_DATE
+    raw = as_of.strip()
+    if len(raw) != 10:
+        raise HTTPException(status_code=400, detail="Tham số as_of phải đúng định dạng YYYY-MM-DD.")
+    try:
+        return dt.date.fromisoformat(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Tham số as_of phải đúng định dạng YYYY-MM-DD.") from exc
+
+
+def _enrich_score_deadlines(scores: list[dict], grade_policy: dict, holidays: list[dict], as_of_dt: dt.date) -> list[dict]:
+    for s in scores:
+        pub = dt.date.fromisoformat(s["published_at"])
+        bd = compute_deadline_breakdown(pub, grade_policy, holidays)
+        dl_dt = dt.date.fromisoformat(bd["deadline_date"])
+        is_before = as_of_dt < pub
+        is_expired = as_of_dt > dl_dt
+        s["deadline"] = bd["deadline_date"]
+        s["deadline_date"] = bd["deadline_date"]
+        s["skipped_dates"] = bd["skipped_dates"]
+        s["compensatory_workdays"] = bd["compensatory_workdays"]
+        s["counted_working_days"] = bd["counted_working_days"]
+        s["total_calendar_span"] = bd["total_calendar_span"]
+        s["is_expired"] = is_expired
+        s["is_before_publish"] = is_before
+        s["eligible"] = (not is_before) and (not is_expired)
+        s["deadline_status"] = "before_publish" if is_before else ("expired" if is_expired else "eligible")
+        s["already_appealed"] = bool(s["already_appealed"])
+    return scores
 
 
 def add_working_days(start: dt.date, days: int) -> dt.date:
@@ -1017,11 +1166,29 @@ def erd(response: Response):
         return result
 
 
+@app.get("/api/policies")
+def get_policies(response: Response):
+    cached = CACHE.get_json("policies")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
+    with get_conn() as conn, conn.cursor() as cur:
+        policies, holidays = _load_policies_and_holidays(cur)
+        result = {"policies": policies, "holidays": holidays}
+        CACHE.set_json("policies", result)
+        response.headers["X-Cache"] = "MISS"
+        return result
+
+
 @app.get("/api/lookup")
-def lookup(code: str = Query(min_length=1, max_length=64)):
+def lookup(
+    code: str = Query(min_length=1, max_length=64),
+    as_of: Optional[str] = Query(default=None, max_length=10),
+):
     code = code.strip()
     if not LOOKUP_CODE_RE.match(code):
         raise HTTPException(status_code=400, detail="Mã tra cứu chỉ được chứa chữ, số và ký tự . _ - (tối đa 64 ký tự).")
+    as_of_dt = _parse_as_of(as_of)
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT p.* FROM core_person p
@@ -1038,6 +1205,8 @@ def lookup(code: str = Query(min_length=1, max_length=64)):
             (person["person_id"],),
         )
         idents = fetch_dicts(cur)
+        policies, holidays = _load_policies_and_holidays(cur)
+        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
         cur.execute(
             """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
                       s.original_grade, s.published_at,
@@ -1049,14 +1218,15 @@ def lookup(code: str = Query(min_length=1, max_length=64)):
                ORDER BY s.published_at DESC""",
             (person["person_id"],),
         )
-        scores = fetch_dicts(cur)
-        for s in scores:
-            pub = dt.date.fromisoformat(s["published_at"])
-            deadline = add_working_days(pub, 5)
-            s["eligible"] = REFERENCE_DATE <= deadline
-            s["deadline"] = deadline.isoformat()
-            s["already_appealed"] = bool(s["already_appealed"])
-        return {"person": person, "identifiers": idents, "scores": scores}
+        scores = _enrich_score_deadlines(fetch_dicts(cur), grade_policy, holidays, as_of_dt)
+        return {
+            "as_of": as_of_dt.isoformat(),
+            "deadline_policy": grade_policy,
+            "holidays": holidays,
+            "person": person,
+            "identifiers": idents,
+            "scores": scores,
+        }
 
 
 def _resolve_student(cur, request: Request, code_opt: Optional[str] = None) -> tuple[dict, str]:
@@ -1083,13 +1253,20 @@ def _resolve_student(cur, request: Request, code_opt: Optional[str] = None) -> t
 
 
 @app.get("/api/student/me")
-def student_portal_me(request: Request, code: Optional[str] = Query(default=None, max_length=64)):
+def student_portal_me(
+    request: Request,
+    code: Optional[str] = Query(default=None, max_length=64),
+    as_of: Optional[str] = Query(default=None, max_length=10),
+):
+    as_of_dt = _parse_as_of(as_of)
     with get_conn() as conn, conn.cursor() as cur:
         person, resolved_code = _resolve_student(cur, request, code)
         pid = person["person_id"]
         mig = is_migrated(conn)
         cur.execute("SELECT system_name, external_code FROM core_identifier WHERE person_id = %s ORDER BY system_name", (pid,))
         idents = fetch_dicts(cur)
+        policies, holidays = _load_policies_and_holidays(cur)
+        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
         cur.execute(
             """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
                       s.original_grade, s.published_at,
@@ -1101,13 +1278,7 @@ def student_portal_me(request: Request, code: Optional[str] = Query(default=None
                ORDER BY s.published_at DESC""",
             (pid,),
         )
-        scores = fetch_dicts(cur)
-        for s in scores:
-            pub = dt.date.fromisoformat(s["published_at"])
-            deadline = add_working_days(pub, 5)
-            s["eligible"] = REFERENCE_DATE <= deadline
-            s["deadline"] = deadline.isoformat()
-            s["already_appealed"] = bool(s["already_appealed"])
+        scores = _enrich_score_deadlines(fetch_dicts(cur), grade_policy, holidays, as_of_dt)
         cur.execute(
             """SELECT r.request_id, a.appeal_id, c.course_code, c.course_name,
                       s.original_grade, a.regraded_score, a.reason, a.submitted_date, r.status,
@@ -1148,6 +1319,9 @@ def student_portal_me(request: Request, code: Optional[str] = Query(default=None
         cur.execute("SELECT unit_id, unit_code, unit_name FROM core_unit ORDER BY unit_id")
         units = fetch_dicts(cur)
         return {
+            "as_of": as_of_dt.isoformat(),
+            "deadline_policy": grade_policy,
+            "holidays": holidays,
             "person": person,
             "student_code": resolved_code,
             "identifiers": idents,
@@ -1166,7 +1340,7 @@ def student_create_appeal(body: AppealCreate, request: Request, code: Optional[s
     with get_conn() as conn, conn.cursor() as cur:
         person, _ = _resolve_student(cur, request, code)
         cur.execute(
-            """SELECT s.student_id, cs.term FROM ug_exam_score s
+            """SELECT s.student_id, cs.term, s.published_at FROM ug_exam_score s
                JOIN ug_class_section cs ON cs.section_id = s.section_id
                WHERE s.score_id = %s""",
             (body.score_id,),
@@ -1174,9 +1348,12 @@ def student_create_appeal(body: AppealCreate, request: Request, code: Optional[s
         sc = cur.fetchone()
         if not sc:
             raise HTTPException(status_code=404, detail=f"Không tìm thấy score_id={body.score_id}")
-        student_id, term = sc
+        student_id, term, pub_at = sc
         if student_id != person["person_id"]:
             raise HTTPException(status_code=403, detail="Bạn chỉ có thể nộp phúc khảo cho điểm thi của chính mình.")
+        policies, holidays = _load_policies_and_holidays(cur)
+        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
+        bd = compute_deadline_breakdown(pub_at, grade_policy, holidays)
         sql_preview = (
             f"INSERT INTO fact_request(...) VALUES ({student_id}, 1, 8, '{term}', 'grade_appeal', 'received') RETURNING request_id;\n"
             f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (<id>, {body.score_id}, ..., '{body.submitted_date}');"
@@ -1194,10 +1371,17 @@ def student_create_appeal(body: AppealCreate, request: Request, code: Optional[s
             aid = cur.fetchone()[0]
             conn.commit()
             CACHE.invalidate()
-            return {"request_id": rid, "appeal_id": aid}
+            return {"request_id": rid, "appeal_id": aid, "deadline_date": bd["deadline_date"]}
         except psycopg.Error as e:
             conn.rollback()
-            return _db_error_response(e, req_id, sql_preview)
+            extra = {
+                "policy_summary": grade_policy["policy_summary"],
+                "published_at": pub_at.isoformat() if isinstance(pub_at, dt.date) else str(pub_at),
+                "deadline_date": bd["deadline_date"],
+                "submitted_date": body.submitted_date,
+                "skipped_dates": bd["skipped_dates"],
+            }
+            return _db_error_response(e, req_id, sql_preview, extra=extra)
 
 
 @app.post("/api/student/complaints")
@@ -1251,7 +1435,7 @@ def create_appeal(body: AppealCreate, request: Request):
     req_id = getattr(request.state, "request_id", uuid.uuid4().hex)
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
-            """SELECT s.student_id, cs.term FROM ug_exam_score s
+            """SELECT s.student_id, cs.term, s.published_at FROM ug_exam_score s
                JOIN ug_class_section cs ON cs.section_id = s.section_id
                WHERE s.score_id = %s""",
             (body.score_id,),
@@ -1259,7 +1443,10 @@ def create_appeal(body: AppealCreate, request: Request):
         sc = cur.fetchone()
         if not sc:
             raise HTTPException(status_code=404, detail=f"Không tìm thấy score_id={body.score_id}")
-        student_id, term = sc
+        student_id, term, pub_at = sc
+        policies, holidays = _load_policies_and_holidays(cur)
+        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
+        bd = compute_deadline_breakdown(pub_at, grade_policy, holidays)
         sql_preview = (
             f"INSERT INTO fact_request(...) VALUES ({student_id}, 1, 8, '{term}', 'grade_appeal', 'received') RETURNING request_id;\n"
             f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (<id>, {body.score_id}, ..., '{body.submitted_date}');"
@@ -1277,10 +1464,17 @@ def create_appeal(body: AppealCreate, request: Request):
             aid = cur.fetchone()[0]
             conn.commit()
             CACHE.invalidate()
-            return {"request_id": rid, "appeal_id": aid}
+            return {"request_id": rid, "appeal_id": aid, "deadline_date": bd["deadline_date"]}
         except psycopg.Error as e:
             conn.rollback()
-            return _db_error_response(e, req_id, sql_preview)
+            extra = {
+                "policy_summary": grade_policy["policy_summary"],
+                "published_at": pub_at.isoformat() if isinstance(pub_at, dt.date) else str(pub_at),
+                "deadline_date": bd["deadline_date"],
+                "submitted_date": body.submitted_date,
+                "skipped_dates": bd["skipped_dates"],
+            }
+            return _db_error_response(e, req_id, sql_preview, extra=extra)
 
 
 @app.post("/api/requests/{request_id}/forward")
@@ -1497,6 +1691,121 @@ def run_tests():
                         rec(grp, label, True, str(e).splitlines()[0])
                 conn.commit()
 
+                # Deadline Policy Engine tests (T-01..T-06)
+                policies_sb, holidays_sb = _load_policies_and_holidays(cur)
+                gp_sb = next(p for p in policies_sb if p["policy_code"] == "grade_appeal")
+
+                # T-01a: Weekend window (2026-12-23 -> 2026-12-30 valid)
+                cur.execute("SAVEPOINT sp_t01a")
+                cur.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1")
+                d1 = cur.fetchone()[0].isoformat()
+                bd1 = compute_deadline_breakdown("2026-12-23", gp_sb, holidays_sb)
+                sk1 = [x["date"] for x in bd1["skipped_dates"]]
+                try:
+                    cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (911, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (911, 1, 'T-01a', DATE '2026-12-30')")
+                    ok_t01a = d1 == "2026-12-30" and bd1["deadline_date"] == "2026-12-30" and sk1 == ["2026-12-26", "2026-12-27"]
+                    rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", ok_t01a, f"deadline={d1}, skipped={sk1}")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t01a")
+
+                # T-01b: Weekend window expired (2026-12-31 blocked)
+                cur.execute("SAVEPOINT sp_t01b")
+                try:
+                    cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (912, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (912, 1, 'T-01b', DATE '2026-12-31')")
+                    rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", False, "Không chặn đơn quá hạn 2026-12-31")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t01b")
+
+                # T-02a: Holiday crossing (2026-12-29 -> 2027-01-06 valid, skips 2027-01-01, 02, 03)
+                cur.execute("SAVEPOINT sp_t02a")
+                cur.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8")
+                d8 = cur.fetchone()[0].isoformat()
+                bd8 = compute_deadline_breakdown("2026-12-29", gp_sb, holidays_sb)
+                sk8 = [x["date"] for x in bd8["skipped_dates"]]
+                try:
+                    cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (913, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (913, 8, 'T-02a', DATE '2027-01-06')")
+                    ok_t02a = d8 == "2027-01-06" and bd8["deadline_date"] == "2027-01-06" and sk8 == ["2027-01-01", "2027-01-02", "2027-01-03"]
+                    rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", ok_t02a, f"deadline={d8}, skipped={sk8}")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t02a")
+
+                # T-02b: Holiday crossing expired (2027-01-07 blocked)
+                cur.execute("SAVEPOINT sp_t02b")
+                try:
+                    cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (914, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (914, 8, 'T-02b', DATE '2027-01-07')")
+                    rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", False, "Không chặn đơn quá hạn 2027-01-07")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t02b")
+
+                # T-03: Compensatory workday override (2027-01-02 Sat -> deadline shifts to 2027-01-05, 2027-01-06 blocked)
+                cur.execute("SAVEPOINT sp_t03")
+                try:
+                    cur.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day, note) VALUES (DATE '2027-01-02', 'Làm bù lịch nghỉ Tết Dương lịch', 'compensatory_workday', TRUE, 'Test T-03')")
+                    cur.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8")
+                    d8_comp = cur.fetchone()[0].isoformat()
+                    blocked_06 = False
+                    cur.execute("SAVEPOINT sp_t03_ins")
+                    try:
+                        cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (915, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                        cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (915, 8, 'T-03', DATE '2027-01-06')")
+                    except psycopg.Error:
+                        blocked_06 = True
+                    finally:
+                        cur.execute("ROLLBACK TO SAVEPOINT sp_t03_ins")
+                    ok_t03 = d8_comp == "2027-01-05" and blocked_06
+                    rec("Deadline Policy (T-01..T-06)", "T-03: Ghi đè ngày làm bù Thứ 7 2027-01-02 (hạn rút về 2027-01-05, 2027-01-06 bị chặn)", ok_t03, f"deadline={d8_comp}, blocked_2027-01-06={blocked_06}")
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t03")
+
+                # T-04: Calendar-day policy mode (5 calendar days = start + 5)
+                cur.execute("SAVEPOINT sp_t04")
+                try:
+                    cur.execute("UPDATE core_deadline_policy SET counting_mode = 'calendar_days' WHERE policy_code = 'grade_appeal'")
+                    cur.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1")
+                    d1_cal = cur.fetchone()[0].isoformat()
+                    cur.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8")
+                    d8_cal = cur.fetchone()[0].isoformat()
+                    cal_pol = dict(gp_sb, counting_mode="calendar_days")
+                    bd_cal = compute_deadline_breakdown("2026-12-23", cal_pol, holidays_sb)
+                    ok_t04 = d1_cal == "2026-12-28" and d8_cal == "2027-01-03" and bd_cal["deadline_date"] == "2026-12-28"
+                    rec("Deadline Policy (T-01..T-06)", "T-04: Chế độ ngày dương lịch (calendar_days: 2026-12-23 -> 2026-12-28)", ok_t04, f"score1={d1_cal}, score8={d8_cal}")
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t04")
+
+                # T-05: Early submission rejected
+                cur.execute("SAVEPOINT sp_t05")
+                try:
+                    cur.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (916, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    cur.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (916, 1, 'T-05 early', DATE '2026-12-20')")
+                    rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", False, "Không chặn đơn nộp sớm")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in str(e), str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t05")
+
+                # T-06: core_holiday CHECK integrity
+                cur.execute("SAVEPOINT sp_t06")
+                try:
+                    cur.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day) VALUES (DATE '2027-04-30', 'Invalid Holiday', 'public_holiday', TRUE)")
+                    rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=TRUE)", False, "Không chặn dữ liệu sai!")
+                except psycopg.Error as e:
+                    rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=TRUE)", True, str(e).splitlines()[0])
+                finally:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_t06")
+                conn.commit()
+
                 for q in queries:
                     if q["requires_migration"]:
                         continue
@@ -1539,15 +1848,15 @@ def reset_db():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            DROP VIEW IF EXISTS vw_overdue_coordination, vw_request_tracker CASCADE;
+            DROP VIEW IF EXISTS vw_overdue_coordination, vw_request_tracker, vw_exam_score_deadlines CASCADE;
             DROP TABLE IF EXISTS
                 qc_complaint, qc_audit_log, qc_unit_coordination, qc_internal_audit,
                 qc_legal_review, qc_evidence_criterion, qc_evidence,
                 qc_accreditation_criterion, qc_diploma_verification, qc_grade_appeal,
                 core_approval, fact_request, ug_diploma, ug_exam_score,
                 ug_class_section, ug_course, ug_program, core_identifier,
-                core_person, core_term, core_unit CASCADE;
-            DROP FUNCTION IF EXISTS fn_add_working_days(DATE, INTEGER) CASCADE;
+                core_person, core_deadline_policy, core_holiday, core_term, core_unit CASCADE;
+            DROP FUNCTION IF EXISTS fn_compute_deadline(DATE, TEXT), fn_add_working_days(DATE, INTEGER) CASCADE;
             """
         )
         for fname in ("01_core.sql", "02_external.sql", "03_qc_schema.sql", "04_triggers_views.sql", "05_seed.sql"):

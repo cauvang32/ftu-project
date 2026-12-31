@@ -97,6 +97,30 @@ CREATE TABLE core_approval (
     comment     TEXT,
     decided_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE core_holiday (
+    holiday_date   TEXT PRIMARY KEY,
+    holiday_name   TEXT NOT NULL,
+    calendar_type  TEXT NOT NULL CHECK (calendar_type IN ('public_holiday', 'university_break', 'compensatory_workday')),
+    is_working_day INTEGER NOT NULL DEFAULT 0 CHECK (is_working_day IN (0, 1)),
+    note           TEXT,
+    CHECK ((calendar_type = 'compensatory_workday' AND is_working_day = 1) OR (calendar_type != 'compensatory_workday' AND is_working_day = 0))
+);
+
+CREATE TABLE core_deadline_policy (
+    policy_code               TEXT PRIMARY KEY,
+    unit_id                   INTEGER NOT NULL REFERENCES core_unit(unit_id),
+    duration_days             INTEGER NOT NULL CHECK (duration_days > 0),
+    counting_mode             TEXT NOT NULL CHECK (counting_mode IN ('working_days', 'calendar_days')),
+    exclude_weekends          INTEGER NOT NULL CHECK (exclude_weekends IN (0, 1)),
+    exclude_public_holidays   INTEGER NOT NULL CHECK (exclude_public_holidays IN (0, 1)),
+    exclude_university_breaks INTEGER NOT NULL CHECK (exclude_university_breaks IN (0, 1)),
+    include_start_date        INTEGER NOT NULL DEFAULT 0 CHECK (include_start_date IN (0, 1)),
+    policy_summary            TEXT NOT NULL,
+    legal_basis               TEXT
+);
+
+CREATE INDEX ix_core_holiday_type ON core_holiday(calendar_type, is_working_day);
 """
 
 SQL_EXTERNAL = r"""
@@ -237,23 +261,113 @@ CREATE INDEX ix_ev_crit_criterion    ON qc_evidence_criterion(criterion_id);
 """
 
 SQL_TRIGGERS_VIEWS = r"""
+CREATE VIEW vw_exam_score_deadlines AS
+WITH RECURSIVE walk(
+    score_id, student_id, section_id, published_at,
+    policy_code, duration_days, counting_mode,
+    exclude_weekends, exclude_public_holidays, exclude_university_breaks,
+    policy_summary, legal_basis,
+    cur_date, counted, step
+) AS (
+    SELECT
+        s.score_id,
+        s.student_id,
+        s.section_id,
+        s.published_at,
+        p.policy_code,
+        p.duration_days,
+        p.counting_mode,
+        p.exclude_weekends,
+        p.exclude_public_holidays,
+        p.exclude_university_breaks,
+        p.policy_summary,
+        p.legal_basis,
+        CASE WHEN p.include_start_date = 1 THEN s.published_at ELSE date(s.published_at, '+1 day') END AS cur_date,
+        CASE
+            WHEN p.counting_mode = 'calendar_days' THEN 1
+            WHEN EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = (CASE WHEN p.include_start_date = 1 THEN s.published_at ELSE date(s.published_at, '+1 day') END)
+                  AND h.calendar_type = 'compensatory_workday' AND h.is_working_day = 1
+            ) THEN 1
+            WHEN p.exclude_public_holidays = 1 AND EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = (CASE WHEN p.include_start_date = 1 THEN s.published_at ELSE date(s.published_at, '+1 day') END)
+                  AND h.calendar_type = 'public_holiday'
+            ) THEN 0
+            WHEN p.exclude_university_breaks = 1 AND EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = (CASE WHEN p.include_start_date = 1 THEN s.published_at ELSE date(s.published_at, '+1 day') END)
+                  AND h.calendar_type = 'university_break'
+            ) THEN 0
+            WHEN p.exclude_weekends = 1 AND strftime('%w', CASE WHEN p.include_start_date = 1 THEN s.published_at ELSE date(s.published_at, '+1 day') END) IN ('0', '6') THEN 0
+            ELSE 1
+        END AS counted,
+        1 AS step
+    FROM ug_exam_score s
+    JOIN core_deadline_policy p ON p.policy_code = 'grade_appeal'
+    UNION ALL
+    SELECT
+        w.score_id,
+        w.student_id,
+        w.section_id,
+        w.published_at,
+        w.policy_code,
+        w.duration_days,
+        w.counting_mode,
+        w.exclude_weekends,
+        w.exclude_public_holidays,
+        w.exclude_university_breaks,
+        w.policy_summary,
+        w.legal_basis,
+        date(w.cur_date, '+1 day') AS cur_date,
+        w.counted + CASE
+            WHEN w.counting_mode = 'calendar_days' THEN 1
+            WHEN EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = date(w.cur_date, '+1 day')
+                  AND h.calendar_type = 'compensatory_workday' AND h.is_working_day = 1
+            ) THEN 1
+            WHEN w.exclude_public_holidays = 1 AND EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = date(w.cur_date, '+1 day')
+                  AND h.calendar_type = 'public_holiday'
+            ) THEN 0
+            WHEN w.exclude_university_breaks = 1 AND EXISTS (
+                SELECT 1 FROM core_holiday h
+                WHERE h.holiday_date = date(w.cur_date, '+1 day')
+                  AND h.calendar_type = 'university_break'
+            ) THEN 0
+            WHEN w.exclude_weekends = 1 AND strftime('%w', date(w.cur_date, '+1 day')) IN ('0', '6') THEN 0
+            ELSE 1
+        END AS counted,
+        w.step + 1 AS step
+    FROM walk w
+    WHERE w.counted < w.duration_days AND w.step < 120
+)
+SELECT
+    score_id,
+    student_id,
+    section_id,
+    published_at,
+    policy_code,
+    duration_days,
+    counting_mode,
+    policy_summary,
+    legal_basis,
+    cur_date AS deadline_date
+FROM walk
+WHERE counted = duration_days;
+
 CREATE TRIGGER trg_appeal_5_working_days
 BEFORE INSERT ON qc_grade_appeal
 FOR EACH ROW
 BEGIN
     SELECT CASE
-        WHEN julianday(NEW.submitted_date) < julianday((SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
+        WHEN julianday(NEW.submitted_date) < julianday((SELECT published_at FROM vw_exam_score_deadlines WHERE score_id = NEW.score_id))
         THEN RAISE(ABORT, 'BUSINESS_RULE: Ngay nop don khong duoc truoc ngay cong bo diem')
-        WHEN (
-            julianday(NEW.submitted_date) - julianday((SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
-        ) > (
-            CASE strftime('%w', (SELECT published_at FROM ug_exam_score WHERE score_id = NEW.score_id))
-                WHEN '0' THEN 5
-                WHEN '6' THEN 6
-                ELSE 7
-            END
-        )
-        THEN RAISE(ABORT, 'BUSINESS_RULE: Qua thoi han 5 ngay lam viec ke tu ngay cong bo diem')
+        WHEN julianday(NEW.submitted_date) > julianday((SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = NEW.score_id))
+        THEN RAISE(ABORT, 'BUSINESS_RULE: Qua thoi han 5 ngay lam viec ke tu ngay cong bo diem (khong tinh Thu 7, Chu nhat, ngay nghi le va lich nghi cua Truong)')
     END;
 END;
 
@@ -350,6 +464,23 @@ INSERT INTO core_term(term, year, semester) VALUES
   ('20261', 2026, 1),
   ('20262', 2026, 2);
 
+INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day, note) VALUES
+  ('2026-09-02', 'Quốc khánh 2/9',           'public_holiday', 0, 'Nghỉ lễ theo Bộ luật Lao động'),
+  ('2027-01-01', 'Tết Dương lịch 2027',      'public_holiday', 0, 'Nghỉ lễ Quốc gia đầu năm dương lịch'),
+  ('2027-02-06', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-07', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-08', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-09', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-10', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-11', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi'),
+  ('2027-02-12', 'Nghỉ Tết Nguyên đán 2027', 'public_holiday', 0, 'Lịch nghỉ Tết Âm lịch Đinh Mùi');
+
+INSERT INTO core_deadline_policy(policy_code, unit_id, duration_days, counting_mode, exclude_weekends, exclude_public_holidays, exclude_university_breaks, include_start_date, policy_summary, legal_basis) VALUES
+  ('grade_appeal',   1, 5,  'working_days',  1, 1, 1, 0, '5 ngày làm việc kể từ ngày công bố điểm (không tính Thứ 7, Chủ nhật, ngày nghỉ lễ Quốc gia và lịch nghỉ của Trường)', 'QĐ 1641/QĐ-ĐHNT'),
+  ('diploma_verify', 1, 3,  'working_days',  1, 1, 1, 0, '3 ngày làm việc kể từ ngày tiếp nhận đủ hồ sơ xác minh văn bằng, chứng chỉ (không tính cuối tuần và ngày nghỉ lễ)',   'Quy trình Một cửa FTU'),
+  ('legal_review',   1, 7,  'working_days',  1, 1, 1, 0, '7 ngày làm việc cho rà soát tính hợp hiến, hợp pháp quy chế, hợp đồng và MOU (không tính cuối tuần và ngày nghỉ lễ)',  'Quy chế Pháp chế FTU'),
+  ('complaint',      1, 15, 'calendar_days', 0, 0, 0, 0, '15 ngày dương lịch kể từ ngày tiếp nhận đơn phản ánh, khiếu nại (tính liên tục cả Thứ 7, Chủ nhật và ngày lễ)',       'Luật Khiếu nại');
+
 INSERT INTO core_person(person_id, full_name, birth_date, email, person_role) VALUES
   (1,  'Nguyễn Minh Anh',    '2005-03-14', '2311110001@ftu.edu.vn', 'student'),
   (2,  'Trần Đức Huy',       '2005-07-22', '2311110002@ftu.edu.vn', 'student'),
@@ -406,7 +537,8 @@ INSERT INTO ug_exam_score(score_id, student_id, section_id, exam_kind, original_
   (4, 2, 2, 'final_exam', 5.75, '2026-12-22'),
   (5, 3, 3, 'final_exam', 7.00, '2026-12-23'),
   (6, 4, 4, 'thesis',     8.00, '2026-12-22'),
-  (7, 3, 1, 'final_exam', 8.50, '2026-12-23');
+  (7, 3, 1, 'final_exam', 8.50, '2026-12-23'),
+  (8, 1, 3, 'final_exam', 7.75, '2026-12-29');
 
 INSERT INTO ug_diploma(diploma_id, serial_no, student_id, program_id, grad_year, degree_type) VALUES
   (1, 'FTU-2025-CN-00142',    4, 2, 2025, 'bachelor'),
@@ -523,10 +655,13 @@ QUERIES = [
         """SELECT a.appeal_id, r.request_id, i.external_code AS mssv, p.full_name,
        c.course_code, s.original_grade, s.published_at, a.submitted_date,
        CAST(julianday(a.submitted_date) - julianday(s.published_at) AS INTEGER) AS calendar_days,
-       r.status
+       r.status,
+       d.deadline_date,
+       '5 ngày làm việc (trừ T7, CN, lễ)' AS counting_rule
 FROM qc_grade_appeal a
 JOIN fact_request r ON r.request_id = a.request_id
 JOIN ug_exam_score s ON s.score_id = a.score_id
+LEFT JOIN vw_exam_score_deadlines d ON d.score_id = s.score_id
 JOIN ug_class_section cs ON cs.section_id = s.section_id
 JOIN ug_course c ON c.course_id = cs.course_id
 JOIN core_person p ON p.person_id = r.person_id
@@ -1110,6 +1245,54 @@ INDEX_HTML = r"""<!DOCTYPE html>
     border-radius: var(--r-sm);
   }
   .chip { font-family: var(--mono); font-size: 11.5px; padding: 2px 7px; border-radius: 3px; background: var(--surface); border: 1px solid var(--border-strong); }
+  .policy-card {
+    padding: 12px 14px;
+    margin: 0 0 12px;
+    background: var(--surface-sub);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--crimson);
+    border-radius: var(--r-sm);
+  }
+  .policy-card-hd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .policy-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .policy-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .policy-pill b { color: var(--ink); }
+  .policy-pill.hl { background: var(--crimson-tint); border-color: var(--crimson-border); color: var(--crimson-dark); }
+  .skip-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink-2);
+  }
+  .skip-chip.public_holiday, .skip-chip.university_break { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); font-weight: 600; }
+  .skip-chip.weekend { background: var(--surface-sub); border-color: var(--border); color: var(--muted); }
+  .skip-chip.compensatory { background: var(--info-bg); border-color: var(--info-border); color: var(--info); font-weight: 600; }
+  .breakdown-box {
+    margin: 12px 0;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+  }
+  .breakdown-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0 8px; font-size: 13px; }
+  .breakdown-arrow { color: var(--muted); font-weight: 700; }
+  tr.row-selected td { background: var(--crimson-tint); }
   .callout { padding: 10px 14px; border-radius: var(--r-sm); margin: 10px 0; font-size: 13px; border: 1px solid; border-left-width: 3px; }
   .callout.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); border-left-color: var(--ok); }
   .callout.err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); border-left-color: var(--err); }
@@ -1239,16 +1422,24 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <div class="card-hd">
           <div class="card-title">Hồ sơ sinh viên &amp; Bảng điểm học kỳ</div>
-          <span class="muted">Học kỳ hiện tại: <code>20261</code> · Thời hạn nộp phúc khảo: <b>05 ngày làm việc</b> kể từ ngày công bố điểm</span>
+          <span class="muted" id="stuDeadlineHeadline">Học kỳ hiện tại: <code>20261</code></span>
         </div>
         <div class="card-bd">
           <div id="stuProfileBar"></div>
-          <div class="field" style="margin-top:10px;">
-            <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
-            <input type="text" id="stuAppealReason" value="" placeholder="Nhập lý do đề nghị phúc khảo (tùy chọn)..." maxlength="500">
+          <div id="stuPolicyBox"></div>
+          <div class="grid-2" style="margin-top:10px;align-items:end;">
+            <div class="field" style="margin:0;">
+              <label for="stuAppealReason">Lý do đề nghị phúc khảo (áp dụng khi bấm Nộp phúc khảo)</label>
+              <input type="text" id="stuAppealReason" value="" placeholder="Nhập lý do đề nghị phúc khảo (tùy chọn)..." maxlength="500">
+            </div>
+            <div class="field" style="margin:0;">
+              <label for="stuAsOfDate">Ngày nộp / kiểm tra hạn phúc khảo</label>
+              <input type="date" id="stuAsOfDate" value="2026-12-26" onchange="loadStudentPortal()">
+            </div>
           </div>
           <div id="stuScoreMsg"></div>
           <div class="tbl-wrap" id="stuScoreBox"></div>
+          <div id="stuBreakdownBox"></div>
         </div>
       </div>
     </section>
@@ -1375,6 +1566,14 @@ INDEX_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title">Quy định thời hạn xử lý nghiệp vụ</div>
+          <span class="muted" id="slaPolicyMeta">Đang tải...</span>
+        </div>
+        <div class="card-bd"><div class="tbl-wrap"><table id="slaPolicyTbl"></table></div></div>
+      </div>
+
       <details class="box">
         <summary>
           <span>Sơ đồ cấu trúc dữ liệu (ERD 3NF)</span>
@@ -1427,13 +1626,16 @@ INDEX_HTML = r"""<!DOCTYPE html>
           <div class="card-title">2. Tra cứu mã định danh &amp; Tiếp nhận đơn tại Một cửa (Edusoft · HRM · AIS)</div>
         </div>
         <div class="card-bd">
+          <div id="staffPolicyBox"></div>
           <div class="row">
-            <input type="text" id="lookupCode" value="" placeholder="Nhập mã Edusoft, mã HRM hoặc FTUGate..." style="width:270px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <input type="text" id="lookupCode" value="" placeholder="Nhập mã Edusoft, mã HRM hoặc FTUGate..." style="width:260px;" onkeydown="if(event.key==='Enter') doLookup()">
+            <label for="submitDate" class="muted" style="font-weight:600;">Ngày tiếp nhận:</label>
+            <input type="date" id="submitDate" value="2026-12-26" onchange="onStaffDateChange()">
             <button class="btn primary" onclick="doLookup()">Tra cứu</button>
-            <span class="muted">Quy định tiếp nhận phúc khảo trong vòng <b>05 ngày làm việc</b> kể từ ngày công bố điểm.</span>
           </div>
           <div id="lookupMsg"></div>
           <div id="lookupResult"></div>
+          <div id="staffBreakdownBox"></div>
         </div>
       </div>
 
@@ -1588,8 +1790,149 @@ const state = {
   appealFilter: "all",
   queries: [],
   activeQueryCode: null,
-  activeQueryData: null
+  activeQueryData: null,
+  policies: [],
+  holidays: [],
+  stuScores: [],
+  stuSelectedScoreId: null,
+  lookupScores: [],
+  lookupSelectedScoreId: null
 };
+
+const CALENDAR_TYPE_LABELS = {
+  public_holiday: "Nghỉ lễ Quốc gia",
+  university_break: "Lịch nghỉ của Trường",
+  compensatory_workday: "Ngày làm bù"
+};
+
+function fmtShortDate(dateStr) {
+  if (!dateStr || String(dateStr).length < 10) return String(dateStr || "");
+  const parts = String(dateStr).slice(0, 10).split("-");
+  return parts[2] + "/" + parts[1];
+}
+
+function renderPolicyCalloutHtml(policy, holidays) {
+  if (!policy) return "";
+  const isWork = policy.counting_mode === "working_days";
+  const durLabel = `${Number(policy.duration_days)} ${isWork ? "ngày làm việc" : "ngày dương lịch"}`;
+  const startLabel = policy.include_start_date ? "tính từ ngày công bố điểm" : "tính từ ngày sau ngày công bố điểm";
+  const wkndLabel = policy.exclude_weekends ? "Không tính (được trừ ra)" : "Có tính";
+  const holLabel = (policy.exclude_public_holidays || policy.exclude_university_breaks) ? "Không tính (tự động cộng bù)" : "Có tính";
+  const basis = policy.legal_basis || "Quy định hiện hành";
+
+  const holRows = (holidays || []).map(h => `
+    <tr>
+      <td><code>${esc(h.holiday_date)}</code></td>
+      <td><b>${esc(h.holiday_name)}</b></td>
+      <td><span class="skip-chip ${esc(h.is_working_day ? "compensatory" : h.calendar_type)}">${esc(CALENDAR_TYPE_LABELS[h.calendar_type] || h.calendar_type)}</span></td>
+      <td class="muted">${esc(h.note || "")}</td>
+    </tr>`).join("");
+
+  return `
+    <div class="policy-card">
+      <div class="policy-card-hd">
+        <b>Quy định tính thời hạn nộp đơn phúc khảo</b>
+        <span class="tag neutral">Căn cứ: ${esc(basis)}</span>
+      </div>
+      <div class="policy-pills">
+        <span class="policy-pill hl">Thời hạn: <b>${esc(durLabel)}</b> <span>(${esc(startLabel)})</span></span>
+        <span class="policy-pill">Thứ 7 &amp; Chủ nhật: <b>${esc(wkndLabel)}</b></span>
+        <span class="policy-pill">Ngày nghỉ lễ / nghỉ Trường: <b>${esc(holLabel)}</b></span>
+        <span class="policy-pill">Ngày làm bù (nếu có): <b>Có tính theo lịch Nhà trường</b></span>
+      </div>
+      <details class="box" style="margin:10px 0 0;background:var(--surface);">
+        <summary style="padding:7px 12px;font-size:12.5px;">
+          <span>Xem lịch ngày nghỉ lễ &amp; lịch nghỉ Trường đang áp dụng</span>
+          <span class="tag neutral">${(holidays || []).length} ngày</span>
+        </summary>
+        <div class="details-body" style="padding:10px 12px;">
+          <div class="tbl-wrap" style="max-height:220px;">
+            <table>
+              <thead><tr><th>Ngày</th><th>Tên dịp nghỉ / lịch</th><th>Phân loại</th><th>Ghi chú</th></tr></thead>
+              <tbody>${holRows || '<tr><td colspan="4" class="muted">Chưa có ngày nghỉ lễ nào được cấu hình.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </div>`;
+}
+
+function renderDeadlineBreakdownHtml(score, asOfDate) {
+  if (!score) return "";
+  const statusTag = score.deadline_status === "before_publish"
+    ? '<span class="tag processing">Trước ngày công bố</span>'
+    : (score.is_expired ? '<span class="tag need_info">Đã quá hạn</span>' : '<span class="tag completed">Còn hạn</span>');
+
+  const skipped = score.skipped_dates || [];
+  const skipChips = skipped.length
+    ? skipped.map(d => `<span class="skip-chip ${esc(d.type)}">${esc(fmtShortDate(d.date))} (${esc(d.reason)})</span>`).join(" ")
+    : '<span class="muted">Không có ngày nghỉ lễ hoặc cuối tuần nào trong khoảng thời gian này.</span>';
+
+  const comp = score.compensatory_workdays || [];
+  const compLine = comp.length
+    ? `<div style="margin-top:6px;" class="row"><span class="muted">Ngày làm bù được tính:</span> ${comp.map(c => `<span class="skip-chip compensatory">${esc(fmtShortDate(c.date))} (${esc(c.reason)})</span>`).join(" ")}</div>`
+    : "";
+
+  return `
+    <div class="breakdown-box">
+      <div class="row" style="justify-content:space-between;">
+        <b>Chi tiết tính hạn chót — ${esc(score.course_code)} (${esc(score.course_name)})</b>
+        <span class="muted">Đủ <b>${Number(score.counted_working_days || 5)}</b> ngày làm việc · Tổng khoảng cách <b>${Number(score.total_calendar_span || 0)}</b> ngày dương lịch</span>
+      </div>
+      <div class="breakdown-grid">
+        <span>Ngày công bố điểm: <code>${esc(score.published_at)}</code></span>
+        <span class="breakdown-arrow">&rarr;</span>
+        <span>Hạn chót nộp đơn: <code style="background:var(--crimson-tint);color:var(--crimson-dark);font-weight:700;">${esc(score.deadline_date)}</code></span>
+        <span class="breakdown-arrow">&rarr;</span>
+        <span>Trạng thái theo ngày <code>${esc(asOfDate)}</code>: ${statusTag}</span>
+      </div>
+      <div class="row" style="gap:6px;">
+        <span class="muted">Khoảng thời gian này đã tự động bỏ qua <b>${skipped.length}</b> ngày không làm việc:</span>
+        ${skipChips}
+      </div>
+      ${compLine}
+    </div>`;
+}
+
+async function ensurePoliciesLoaded() {
+  try {
+    const d = await API("/api/policies");
+    state.policies = d.policies || [];
+    state.holidays = d.holidays || [];
+    const gp = state.policies.find(p => p.policy_code === "grade_appeal") || state.policies[0];
+    const staffBox = document.getElementById("staffPolicyBox");
+    if (staffBox) staffBox.innerHTML = renderPolicyCalloutHtml(gp, state.holidays);
+    renderSlaPoliciesTable();
+  } catch (_) {}
+}
+
+function renderSlaPoliciesTable() {
+  const tbl = document.getElementById("slaPolicyTbl");
+  const meta = document.getElementById("slaPolicyMeta");
+  if (!tbl) return;
+  const rows = state.policies || [];
+  if (meta) meta.textContent = `${rows.length} quy định đang áp dụng · ${(state.holidays || []).length} ngày nghỉ lễ trong lịch`;
+  if (!rows.length) {
+    tbl.innerHTML = '<tbody><tr><td class="muted">Không có dữ liệu quy định thời hạn.</td></tr></tbody>';
+    return;
+  }
+  const html = "<thead><tr><th>Nghiệp vụ</th><th class=\"num\">Thời hạn</th><th>Cách tính</th><th>Thứ 7 &amp; CN</th><th>Nghỉ lễ / Nghỉ Trường</th><th>Căn cứ</th></tr></thead><tbody>" +
+    rows.map(p => {
+      const isWork = p.counting_mode === "working_days";
+      const modeTag = isWork
+        ? '<span class="tag completed">Ngày làm việc</span>'
+        : '<span class="tag received">Ngày dương lịch</span>';
+      return `<tr>
+        <td><b>${esc(TYPE_LABELS[p.policy_code] || p.policy_code)}</b><div class="muted">${esc(p.policy_summary)}</div></td>
+        <td class="num"><b>${Number(p.duration_days)}</b> ngày</td>
+        <td>${modeTag}</td>
+        <td>${p.exclude_weekends ? "Không tính (trừ ra)" : "Có tính"}</td>
+        <td>${(p.exclude_public_holidays || p.exclude_university_breaks) ? "Không tính (cộng bù)" : "Có tính"}</td>
+        <td><code>${esc(p.legal_basis || "-")}</code></td>
+      </tr>`;
+    }).join("") + "</tbody>";
+  tbl.innerHTML = html;
+}
 
 function esc(v) {
   if (v === null || v === undefined) return '<span class="muted">NULL</span>';
@@ -1743,10 +2086,19 @@ function stuQuerySuffix() {
 
 async function loadStudentPortal(codeOpt) {
   if (codeOpt) state.studentCode = codeOpt;
-  const url = state.authRequired ? "/api/student/me" : ("/api/student/me?code=" + encodeURIComponent(state.studentCode));
-  const d = await API(url);
+  const asOfInput = document.getElementById("stuAsOfDate");
+  const asOf = (asOfInput && asOfInput.value) ? asOfInput.value : "2026-12-26";
+  const baseUrl = state.authRequired ? "/api/student/me?" : ("/api/student/me?code=" + encodeURIComponent(state.studentCode) + "&");
+  const d = await API(baseUrl + "as_of=" + encodeURIComponent(asOf));
   state.studentCode = d.student_code || state.studentCode;
+  state.stuScores = d.scores || [];
   document.getElementById("stuHeaderChip").textContent = `${d.person.full_name} (${state.studentCode})`;
+
+  const pol = d.deadline_policy || null;
+  if (pol) {
+    document.getElementById("stuDeadlineHeadline").innerHTML = `Học kỳ hiện tại: <code>20261</code> · Thời hạn phúc khảo: <b>${Number(pol.duration_days)} ngày làm việc</b> (trừ T7, CN &amp; lễ)`;
+  }
+  document.getElementById("stuPolicyBox").innerHTML = renderPolicyCalloutHtml(pol, d.holidays || []);
 
   const chips = (d.identifiers || []).map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
   document.getElementById("stuProfileBar").innerHTML = `
@@ -1755,21 +2107,11 @@ async function loadStudentPortal(codeOpt) {
       <div class="row">${chips}</div>
     </div>`;
 
-  const scores = d.scores || [];
-  let sHtml = '<table><thead><tr><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn 5 ngày LV</th><th>Nộp phúc khảo</th></tr></thead><tbody>';
-  for (const s of scores) {
-    const badge = s.already_appealed
-      ? '<span class="tag forwarded">Đã nộp đơn</span>'
-      : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-    const btn = s.already_appealed
-      ? '<span class="muted">Đã tiếp nhận</span>'
-      : (s.eligible
-          ? `<button class="btn sm ok" onclick="submitStudentAppeal(${Number(s.score_id)})">Nộp phúc khảo</button>`
-          : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc kể từ ngày công bố điểm">Hết hạn nộp</button>');
-    sHtml += `<tr><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
+  const scores = state.stuScores;
+  if (!scores.some(s => Number(s.score_id) === Number(state.stuSelectedScoreId))) {
+    state.stuSelectedScoreId = scores.length ? Number(scores[0].score_id) : null;
   }
-  sHtml += "</tbody></table>";
-  document.getElementById("stuScoreBox").innerHTML = scores.length ? sHtml : '<div class="muted">Chưa có dữ liệu điểm thi.</div>';
+  renderStudentScoresTable(asOf);
 
   renderTable(document.getElementById("stuAppealsTbl"), d.appeals || []);
   renderTable(document.getElementById("stuDiplomasTbl"), d.diplomas || []);
@@ -1789,21 +2131,61 @@ async function loadStudentPortal(codeOpt) {
   }
 }
 
+function selectStudentScore(scoreId) {
+  state.stuSelectedScoreId = Number(scoreId);
+  const asOf = (document.getElementById("stuAsOfDate").value || "2026-12-26");
+  renderStudentScoresTable(asOf);
+}
+
+function renderStudentScoresTable(asOf) {
+  const scores = state.stuScores || [];
+  let sHtml = '<table><thead><tr><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Công bố</th><th>Hạn chót</th><th>Trạng thái</th><th>Nộp phúc khảo</th></tr></thead><tbody>';
+  for (const s of scores) {
+    const sid = Number(s.score_id);
+    const isSel = sid === Number(state.stuSelectedScoreId);
+    let badge = '<span class="tag completed">Còn hạn</span>';
+    if (s.already_appealed) badge = '<span class="tag forwarded">Đã nộp đơn</span>';
+    else if (s.deadline_status === "before_publish") badge = '<span class="tag processing">Trước ngày công bố</span>';
+    else if (s.is_expired) badge = '<span class="tag need_info">Đã quá hạn</span>';
+
+    let btn = '<span class="muted">Đã tiếp nhận</span>';
+    if (!s.already_appealed) {
+      if (s.eligible) {
+        btn = `<button class="btn sm ok" onclick="event.stopPropagation(); submitStudentAppeal(${sid})">Nộp phúc khảo</button>`;
+      } else if (s.deadline_status === "before_publish") {
+        btn = '<button class="btn sm" disabled title="Chưa đến ngày công bố điểm">Chưa mở nộp</button>';
+      } else {
+        btn = '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc kể từ ngày công bố điểm">Hết hạn nộp</button>';
+      }
+    }
+    const skipCnt = (s.skipped_dates || []).length;
+    const dlCell = `<code>${esc(s.deadline_date)}</code>` + (skipCnt ? `<div class="muted">Bỏ qua ${skipCnt} ngày nghỉ</div>` : "");
+    sHtml += `<tr class="${isSel ? "row-selected" : ""}" style="cursor:pointer;" onclick="selectStudentScore(${sid})"><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${dlCell}</td><td>${badge}</td><td>${btn}</td></tr>`;
+  }
+  sHtml += "</tbody></table>";
+  document.getElementById("stuScoreBox").innerHTML = scores.length ? sHtml : '<div class="muted">Chưa có dữ liệu điểm thi.</div>';
+  const activeScore = scores.find(s => Number(s.score_id) === Number(state.stuSelectedScoreId)) || scores[0] || null;
+  document.getElementById("stuBreakdownBox").innerHTML = renderDeadlineBreakdownHtml(activeScore, asOf);
+}
+
 async function submitStudentAppeal(scoreId) {
   const msg = document.getElementById("stuScoreMsg");
   const reason = (document.getElementById("stuAppealReason").value || "").trim() || "Đề nghị phúc khảo điểm bài thi kết thúc học phần";
+  const subDate = (document.getElementById("stuAsOfDate").value || "2026-12-26");
   msg.innerHTML = "";
   try {
     const res = await API("/api/student/appeals" + stuQuerySuffix(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ score_id: scoreId, reason, submitted_date: "2026-12-26" })
+      body: JSON.stringify({ score_id: scoreId, reason, submitted_date: subDate })
     });
     msg.innerHTML = `<div class="callout ok">Đã gửi đơn phúc khảo #${res.request_id} thành công! Chuyển sang tab <b>Đơn của tôi</b> để theo dõi kết quả.</div>`;
     toast(`Đã nộp đơn phúc khảo #${res.request_id}`, "ok");
     await loadStudentPortal();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Không thể nộp đơn:</b> ${esc(e.message)}</div>`;
+    const p = e.payload || {};
+    const extra = p.deadline_date ? `<div class="muted" style="margin-top:4px;">Công bố: <code>${esc(p.published_at)}</code> · Hạn chót: <code>${esc(p.deadline_date)}</code> · Ngày nộp: <code>${esc(p.submitted_date)}</code></div>` : "";
+    msg.innerHTML = `<div class="callout err"><b>Không thể nộp đơn:</b> ${esc(e.message)}${extra}</div>`;
   }
 }
 
@@ -1889,11 +2271,13 @@ function switchTab(idx, btn) {
   document.getElementById("tab" + idx).classList.add("active");
   if (idx === 0) loadOverview();
   if (idx === 1) {
+    ensurePoliciesLoaded();
     loadAppeals();
     if ((document.getElementById("lookupCode").value || "").trim()) {
       doLookup();
     } else {
       document.getElementById("lookupResult").innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+      document.getElementById("staffBreakdownBox").innerHTML = "";
     }
     loadAudit();
   }
@@ -1939,9 +2323,10 @@ function renderDistBars(containerId, rows, labelMap, useStatusColor) {
 
 async function loadOverview() {
   await loadHealth();
-  const ov = await API("/api/overview");
+  const [ov, erd] = await Promise.all([API("/api/overview"), API("/api/erd")]);
+  await ensurePoliciesLoaded();
   const kpis = [
-    ["Phân hệ dữ liệu", ov.table_count, ov.table_count >= 21 ? "Đầy đủ 5 mảng nghiệp vụ" : "4 mảng nghiệp vụ chính", false],
+    ["Phân hệ dữ liệu", ov.table_count, ov.table_count >= 23 ? "Đầy đủ 5 mảng nghiệp vụ" : "4 mảng nghiệp vụ chính", false],
     ["Tổng hồ sơ tiếp nhận", ov.request_count, "Quản lý tập trung toàn trường", false],
     ["Đơn vị đang trễ hạn", ov.overdue_count, "Cần đôn đốc phản hồi", Number(ov.overdue_count) > 0],
     ["Minh chứng kiểm định", ov.evidence_count, "Dùng chung cho nhiều tiêu chí", false]
@@ -1956,7 +2341,6 @@ async function loadOverview() {
   renderDistBars("statusDist", ov.by_status, STATUS_LABELS, true);
   renderDistBars("typeDist", ov.by_type, TYPE_LABELS, false);
 
-  const erd = await API("/api/erd");
   state.erdRaw = erd.mermaid;
   state.erdParsed = parseMermaidErd(erd.mermaid);
   document.getElementById("erdBox").textContent = erd.mermaid;
@@ -2049,53 +2433,107 @@ function downloadErd() {
 }
 
 /* Staff Appeals & Lookup */
+function onStaffDateChange() {
+  if ((document.getElementById("lookupCode").value || "").trim()) {
+    doLookup();
+  }
+}
+
+function selectLookupScore(scoreId) {
+  state.lookupSelectedScoreId = Number(scoreId);
+  const sel = document.getElementById("scoreSelect");
+  if (sel) sel.value = String(scoreId);
+  renderLookupScoresAndBreakdown();
+}
+
+function renderLookupScoresAndBreakdown() {
+  const scores = state.lookupScores || [];
+  const asOf = (document.getElementById("submitDate").value || "2026-12-26");
+  const tbody = document.getElementById("lookupScoresTbody");
+  if (tbody) {
+    tbody.innerHTML = scores.map(s => {
+      const sid = Number(s.score_id);
+      const isSel = sid === Number(state.lookupSelectedScoreId);
+      let badge = '<span class="tag completed">Còn hạn</span>';
+      if (s.already_appealed) badge = '<span class="tag forwarded">Đã nộp đơn</span>';
+      else if (s.deadline_status === "before_publish") badge = '<span class="tag processing">Trước ngày công bố</span>';
+      else if (s.is_expired) badge = '<span class="tag need_info">Đã quá hạn</span>';
+      const btn = s.already_appealed
+        ? '<span class="muted">Đã tiếp nhận</span>'
+        : `<button class="btn sm ${s.eligible ? "ok" : ""}" onclick="event.stopPropagation(); submitAppeal(${sid})">Tiếp nhận đơn (Một cửa)</button>`;
+      const skipCnt = (s.skipped_dates || []).length;
+      const dlCell = `<code>${esc(s.deadline_date)}</code>` + (skipCnt ? `<div class="muted">Bỏ qua ${skipCnt} ngày nghỉ</div>` : "");
+      return `<tr class="${isSel ? "row-selected" : ""}" style="cursor:pointer;" onclick="selectLookupScore(${sid})"><td class="num">${sid}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${dlCell}</td><td>${badge}</td><td>${btn}</td></tr>`;
+    }).join("");
+  }
+  const activeScore = scores.find(s => Number(s.score_id) === Number(state.lookupSelectedScoreId)) || scores[0] || null;
+  document.getElementById("staffBreakdownBox").innerHTML = renderDeadlineBreakdownHtml(activeScore, asOf);
+}
+
 async function doLookup() {
   const code = document.getElementById("lookupCode").value.trim();
+  const asOf = (document.getElementById("submitDate").value || "2026-12-26");
   const box = document.getElementById("lookupResult");
   const msg = document.getElementById("lookupMsg");
   msg.innerHTML = "";
   if (!code) {
+    state.lookupScores = [];
+    state.lookupSelectedScoreId = null;
     box.innerHTML = '<div class="muted" style="margin-top:10px;">Nhập mã sinh viên hoặc mã cán bộ để tra cứu thông tin liên thông từ Edusoft, HRM, AIS.</div>';
+    document.getElementById("staffBreakdownBox").innerHTML = "";
     return;
   }
   try {
-    const d = await API("/api/lookup?code=" + encodeURIComponent(code));
+    const d = await API("/api/lookup?code=" + encodeURIComponent(code) + "&as_of=" + encodeURIComponent(asOf));
+    if (d.deadline_policy) {
+      document.getElementById("staffPolicyBox").innerHTML = renderPolicyCalloutHtml(d.deadline_policy, d.holidays || state.holidays);
+    }
     const chips = d.identifiers.map(i => `<span class="chip">${esc(i.system_name)}: <b>${esc(i.external_code)}</b></span>`).join(" ");
     let html = `<div class="id-strip"><div><b>${esc(d.person.full_name)}</b> · <span class="muted">${esc(d.person.email)}</span></div><div class="row">${chips}</div></div>`;
-    if (d.scores.length) {
-      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Điều kiện 5 ngày LV</th><th>Thao tác</th></tr></thead><tbody>`;
-      for (const s of d.scores) {
-        const badge = s.already_appealed ? '<span class="tag forwarded">Đã nộp đơn</span>' : (s.eligible ? '<span class="tag completed">Còn hạn</span>' : '<span class="tag need_info">Quá hạn 5 ngày LV</span>');
-        const btn = s.already_appealed
-          ? '<span class="muted">Đã tiếp nhận</span>'
-          : (s.eligible
-              ? `<button class="btn sm ok" onclick="submitAppeal(${Number(s.score_id)})">Tiếp nhận đơn (Một cửa)</button>`
-              : '<button class="btn sm" disabled title="Đã quá thời hạn 5 ngày làm việc">Hết hạn nộp</button>');
-        html += `<tr><td class="num">${Number(s.score_id)}</td><td><b>${esc(s.course_code)}</b> — ${esc(s.course_name)}</td><td><code>${esc(s.term)}</code></td><td class="num"><b>${esc(s.original_grade)}</b></td><td><code>${esc(s.published_at)}</code></td><td>${badge}</td><td>${btn}</td></tr>`;
+    state.lookupScores = d.scores || [];
+    if (state.lookupScores.length) {
+      if (!state.lookupScores.some(s => Number(s.score_id) === Number(state.lookupSelectedScoreId))) {
+        state.lookupSelectedScoreId = Number(state.lookupScores[0].score_id);
       }
-      html += "</tbody></table></div>";
+      const opts = state.lookupScores.map(s => `<option value="${Number(s.score_id)}" ${Number(s.score_id) === Number(state.lookupSelectedScoreId) ? "selected" : ""}>#${Number(s.score_id)} · ${esc(s.course_code)} — Công bố ${esc(s.published_at)} (Hạn ${esc(s.deadline_date)})</option>`).join("");
+      html += `<div class="row" style="margin:8px 0;"><label for="scoreSelect" class="muted" style="font-weight:600;">Xem phân tích hạn cho học phần:</label><select id="scoreSelect" onchange="selectLookupScore(this.value)">${opts}</select></div>`;
+      html += `<div class="tbl-wrap"><table><thead><tr><th class="num">ID</th><th>Học phần</th><th>Kỳ</th><th class="num">Điểm gốc</th><th>Ngày công bố</th><th>Hạn chót</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="lookupScoresTbody"></tbody></table></div>`;
+    } else {
+      state.lookupSelectedScoreId = null;
     }
     box.innerHTML = html;
+    renderLookupScoresAndBreakdown();
   } catch (e) {
+    state.lookupScores = [];
+    state.lookupSelectedScoreId = null;
     box.innerHTML = "";
+    document.getElementById("staffBreakdownBox").innerHTML = "";
     msg.innerHTML = `<div class="callout err">${esc(e.message)}</div>`;
   }
 }
 
 async function submitAppeal(scoreId) {
   const msg = document.getElementById("lookupMsg");
+  const subDate = (document.getElementById("submitDate").value || "2026-12-26");
   try {
     const res = await API("/api/appeals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ score_id: scoreId, reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần", submitted_date: "2026-12-26" })
+      body: JSON.stringify({ score_id: scoreId, reason: "Đề nghị rà soát lại điểm bài thi kết thúc học phần", submitted_date: subDate })
     });
-    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo #${res.request_id} (appeal_id=${res.appeal_id}).</div>`;
+    msg.innerHTML = `<div class="callout ok">Đã tiếp nhận đơn phúc khảo #${res.request_id} (hạn chót: <code>${esc(res.deadline_date || "")}</code>).</div>`;
     toast(`Đã nộp đơn #${res.request_id}`, "ok");
     await doLookup();
     await loadAppeals();
   } catch (e) {
-    msg.innerHTML = `<div class="callout err"><b>Không thể tiếp nhận đơn:</b> ${esc(e.message)}</div>`;
+    const p = e.payload || {};
+    const skipStr = (p.skipped_dates || []).length
+      ? " · Đã bỏ qua: " + p.skipped_dates.map(d => `${fmtShortDate(d.date)} (${d.reason})`).join(", ")
+      : "";
+    const detailLine = p.deadline_date
+      ? `<div class="muted" style="margin-top:4px;">Ngày công bố: <code>${esc(p.published_at)}</code> · Hạn chót: <code>${esc(p.deadline_date)}</code> · Ngày nộp: <code>${esc(p.submitted_date)}</code>${esc(skipStr)}</div>`
+      : "";
+    msg.innerHTML = `<div class="callout err"><b>Không thể tiếp nhận đơn:</b> ${esc(e.message)}${detailLine}</div>`;
   }
 }
 
@@ -2383,6 +2821,140 @@ def apply_sqlite_migration(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _normalize_policy(row: dict) -> dict:
+    return {
+        "policy_code": row["policy_code"],
+        "unit_id": int(row["unit_id"]),
+        "duration_days": int(row["duration_days"]),
+        "counting_mode": row["counting_mode"],
+        "exclude_weekends": bool(row["exclude_weekends"]),
+        "exclude_public_holidays": bool(row["exclude_public_holidays"]),
+        "exclude_university_breaks": bool(row["exclude_university_breaks"]),
+        "include_start_date": bool(row["include_start_date"]),
+        "policy_summary": row["policy_summary"],
+        "legal_basis": row.get("legal_basis"),
+    }
+
+
+def _normalize_holiday(row: dict) -> dict:
+    hdate = row["holiday_date"]
+    if isinstance(hdate, dt.date):
+        hdate = hdate.isoformat()
+    return {
+        "holiday_date": str(hdate),
+        "holiday_name": row["holiday_name"],
+        "calendar_type": row["calendar_type"],
+        "is_working_day": bool(row["is_working_day"]),
+        "note": row.get("note"),
+    }
+
+
+def compute_deadline_breakdown(start_date, policy: dict, holidays: list) -> dict:
+    start_dt = dt.date.fromisoformat(str(start_date)) if not isinstance(start_date, dt.date) else start_date
+    pol = _normalize_policy(policy)
+    hol_map = {h["holiday_date"]: _normalize_holiday(h) for h in holidays}
+
+    duration = pol["duration_days"]
+    counting_mode = pol["counting_mode"]
+    d = start_dt if pol["include_start_date"] else (start_dt + dt.timedelta(days=1))
+    counted = 0
+    step = 0
+    skipped_dates = []
+    compensatory_workdays = []
+
+    while counted < duration and step < 120:
+        step += 1
+        d_iso = d.isoformat()
+        wd = d.weekday()
+        hol = hol_map.get(d_iso)
+        counts = True
+        skip_type = None
+        skip_reason = None
+
+        if counting_mode == "working_days":
+            if hol and hol["calendar_type"] == "compensatory_workday" and hol["is_working_day"]:
+                counts = True
+                if wd >= 5:
+                    compensatory_workdays.append({"date": d_iso, "reason": hol["holiday_name"]})
+            elif hol and hol["calendar_type"] == "public_holiday" and pol["exclude_public_holidays"]:
+                counts = False
+                skip_type = "public_holiday"
+                skip_reason = hol["holiday_name"]
+            elif hol and hol["calendar_type"] == "university_break" and pol["exclude_university_breaks"]:
+                counts = False
+                skip_type = "university_break"
+                skip_reason = hol["holiday_name"]
+            elif wd >= 5 and pol["exclude_weekends"]:
+                counts = False
+                skip_type = "weekend"
+                skip_reason = "Cuối tuần (Thứ 7)" if wd == 5 else "Cuối tuần (Chủ nhật)"
+
+        if counts:
+            counted += 1
+            if counted >= duration:
+                break
+        else:
+            skipped_dates.append({"date": d_iso, "type": skip_type, "reason": skip_reason})
+        d += dt.timedelta(days=1)
+
+    return {
+        "deadline_date": d.isoformat(),
+        "skipped_dates": skipped_dates,
+        "compensatory_workdays": compensatory_workdays,
+        "counted_working_days": counted,
+        "total_calendar_span": (d - start_dt).days,
+    }
+
+
+def load_policies_and_holidays(conn: sqlite3.Connection) -> tuple:
+    pol_rows = conn.execute(
+        """SELECT policy_code, unit_id, duration_days, counting_mode,
+                  exclude_weekends, exclude_public_holidays, exclude_university_breaks,
+                  include_start_date, policy_summary, legal_basis
+           FROM core_deadline_policy
+           ORDER BY CASE policy_code
+               WHEN 'grade_appeal' THEN 1
+               WHEN 'diploma_verify' THEN 2
+               WHEN 'legal_review' THEN 3
+               WHEN 'complaint' THEN 4
+               ELSE 9
+           END, policy_code"""
+    ).fetchall()
+    hol_rows = conn.execute(
+        """SELECT holiday_date, holiday_name, calendar_type, is_working_day, note
+           FROM core_holiday
+           ORDER BY holiday_date"""
+    ).fetchall()
+    return (
+        [_normalize_policy(dict(r)) for r in pol_rows],
+        [_normalize_holiday(dict(r)) for r in hol_rows],
+    )
+
+
+def enrich_score_deadlines(scores_raw, grade_policy: dict, holidays: list, as_of_dt: dt.date) -> list:
+    scores = []
+    for r in scores_raw:
+        d = dict(r)
+        pub = dt.date.fromisoformat(d["published_at"])
+        bd = compute_deadline_breakdown(pub, grade_policy, holidays)
+        dl_dt = dt.date.fromisoformat(bd["deadline_date"])
+        is_before = as_of_dt < pub
+        is_expired = as_of_dt > dl_dt
+        d["deadline"] = bd["deadline_date"]
+        d["deadline_date"] = bd["deadline_date"]
+        d["skipped_dates"] = bd["skipped_dates"]
+        d["compensatory_workdays"] = bd["compensatory_workdays"]
+        d["counted_working_days"] = bd["counted_working_days"]
+        d["total_calendar_span"] = bd["total_calendar_span"]
+        d["is_expired"] = is_expired
+        d["is_before_publish"] = is_before
+        d["eligible"] = (not is_before) and (not is_expired)
+        d["deadline_status"] = "before_publish" if is_before else ("expired" if is_expired else "eligible")
+        d["already_appealed"] = bool(d["already_appealed"])
+        scores.append(d)
+    return scores
+
+
 def add_working_days(start: dt.date, days: int) -> dt.date:
     cur = start
     added = 0
@@ -2479,6 +3051,124 @@ def run_test_suite() -> dict:
                 except sqlite3.IntegrityError as e:
                     conn.rollback()
                     rec(grp, label, True, str(e))
+
+            # 1b. Deadline Policy Engine Tests (T-01..T-06)
+            policies_sb, holidays_sb = load_policies_and_holidays(conn)
+            gp_sb = next(p for p in policies_sb if p["policy_code"] == "grade_appeal")
+
+            # T-01a: Weekend window (2026-12-23 -> 2026-12-30 valid)
+            d1 = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1").fetchone()["deadline_date"]
+            bd1 = compute_deadline_breakdown("2026-12-23", gp_sb, holidays_sb)
+            sk1 = [x["date"] for x in bd1["skipped_dates"]]
+            try:
+                conn.execute("SAVEPOINT sp_t01a")
+                conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (911, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (911, 1, 'T-01a', '2026-12-30')")
+                ok_t01a = d1 == "2026-12-30" and bd1["deadline_date"] == "2026-12-30" and sk1 == ["2026-12-26", "2026-12-27"]
+                rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", ok_t01a, f"deadline={d1}, skipped={sk1}")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-01a: Cuối tuần (2026-12-23 -> hạn 2026-12-30, nộp 2026-12-30 hợp lệ)", False, str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t01a")
+                conn.execute("RELEASE SAVEPOINT sp_t01a")
+
+            # T-01b: Weekend window expired (2026-12-31 blocked)
+            try:
+                conn.execute("SAVEPOINT sp_t01b")
+                conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (912, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (912, 1, 'T-01b', '2026-12-31')")
+                rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", False, "Không chặn đơn quá hạn 2026-12-31")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-01b: Cuối tuần (2026-12-23 -> nộp 2026-12-31 bị chặn)", True, str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t01b")
+                conn.execute("RELEASE SAVEPOINT sp_t01b")
+
+            # T-02a: Holiday crossing (2026-12-29 -> 2027-01-06 valid, skips 2027-01-01, 02, 03)
+            d8 = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8").fetchone()["deadline_date"]
+            bd8 = compute_deadline_breakdown("2026-12-29", gp_sb, holidays_sb)
+            sk8 = [x["date"] for x in bd8["skipped_dates"]]
+            try:
+                conn.execute("SAVEPOINT sp_t02a")
+                conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (913, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (913, 8, 'T-02a', '2027-01-06')")
+                ok_t02a = d8 == "2027-01-06" and bd8["deadline_date"] == "2027-01-06" and sk8 == ["2027-01-01", "2027-01-02", "2027-01-03"]
+                rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", ok_t02a, f"deadline={d8}, skipped={sk8}")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-02a: Xuyên Tết Dương lịch (2026-12-29 -> hạn 2027-01-06, nộp 2027-01-06 hợp lệ)", False, str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t02a")
+                conn.execute("RELEASE SAVEPOINT sp_t02a")
+
+            # T-02b: Holiday crossing expired (2027-01-07 blocked)
+            try:
+                conn.execute("SAVEPOINT sp_t02b")
+                conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (914, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (914, 8, 'T-02b', '2027-01-07')")
+                rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", False, "Không chặn đơn quá hạn 2027-01-07")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-02b: Xuyên Tết Dương lịch (2026-12-29 -> nộp 2027-01-07 bị chặn)", True, str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t02b")
+                conn.execute("RELEASE SAVEPOINT sp_t02b")
+
+            # T-03: Compensatory workday override (2027-01-02 Sat -> deadline shifts to 2027-01-05, 2027-01-06 blocked)
+            try:
+                conn.execute("SAVEPOINT sp_t03")
+                conn.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day, note) VALUES ('2027-01-02', 'Làm bù lịch nghỉ Tết Dương lịch', 'compensatory_workday', 1, 'Test T-03')")
+                d8_comp = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8").fetchone()["deadline_date"]
+                blocked_06 = False
+                try:
+                    conn.execute("SAVEPOINT sp_t03_ins")
+                    conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (915, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                    conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (915, 8, 'T-03', '2027-01-06')")
+                except sqlite3.IntegrityError:
+                    blocked_06 = True
+                finally:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_t03_ins")
+                    conn.execute("RELEASE SAVEPOINT sp_t03_ins")
+                ok_t03 = d8_comp == "2027-01-05" and blocked_06
+                rec("Deadline Policy (T-01..T-06)", "T-03: Ghi đè ngày làm bù Thứ 7 2027-01-02 (hạn rút về 2027-01-05, 2027-01-06 bị chặn)", ok_t03, f"deadline={d8_comp}, blocked_2027-01-06={blocked_06}")
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t03")
+                conn.execute("RELEASE SAVEPOINT sp_t03")
+
+            # T-04: Calendar-day policy mode
+            try:
+                conn.execute("SAVEPOINT sp_t04")
+                conn.execute("UPDATE core_deadline_policy SET counting_mode = 'calendar_days' WHERE policy_code = 'grade_appeal'")
+                d1_cal = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 1").fetchone()["deadline_date"]
+                d8_cal = conn.execute("SELECT deadline_date FROM vw_exam_score_deadlines WHERE score_id = 8").fetchone()["deadline_date"]
+                cal_pol = dict(gp_sb, counting_mode="calendar_days")
+                bd_cal = compute_deadline_breakdown("2026-12-23", cal_pol, holidays_sb)
+                ok_t04 = d1_cal == "2026-12-28" and d8_cal == "2027-01-03" and bd_cal["deadline_date"] == "2026-12-28"
+                rec("Deadline Policy (T-01..T-06)", "T-04: Chế độ ngày dương lịch (calendar_days: 2026-12-23 -> 2026-12-28)", ok_t04, f"score1={d1_cal}, score8={d8_cal}")
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t04")
+                conn.execute("RELEASE SAVEPOINT sp_t04")
+
+            # T-05: Early submission rejected
+            try:
+                conn.execute("SAVEPOINT sp_t05")
+                conn.execute("INSERT INTO fact_request(request_id, person_id, unit_id, assignee_id, term, type, status) VALUES (916, 1, 1, 8, '20261', 'grade_appeal', 'received')")
+                conn.execute("INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (916, 1, 'T-05 early', '2026-12-20')")
+                rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", False, "Không chặn đơn nộp sớm")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-05: Nộp đơn trước ngày công bố (2026-12-20 < 2026-12-23)", "BUSINESS_RULE" in str(e), str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t05")
+                conn.execute("RELEASE SAVEPOINT sp_t05")
+
+            # T-06: core_holiday CHECK integrity
+            try:
+                conn.execute("SAVEPOINT sp_t06")
+                conn.execute("INSERT INTO core_holiday(holiday_date, holiday_name, calendar_type, is_working_day) VALUES ('2027-04-30', 'Invalid Holiday', 'public_holiday', 1)")
+                rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=1)", False, "Không chặn dữ liệu sai!")
+            except sqlite3.IntegrityError as e:
+                rec("Deadline Policy (T-01..T-06)", "T-06: CHECK core_holiday (public_holiday + is_working_day=1)", True, str(e))
+            finally:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_t06")
+                conn.execute("RELEASE SAVEPOINT sp_t06")
 
             # 2. 13 Core Queries Pre-Migration
             for code, title, req_mig, sql in QUERIES:
@@ -2728,10 +3418,19 @@ def make_handler(db_path: Path):
                             req_id,
                         )
 
+                    if path == "/api/policies":
+                        policies, holidays = load_policies_and_holidays(conn)
+                        return self._send_json(200, {"policies": policies, "holidays": holidays}, req_id)
+
                     if path == "/api/student/me":
                         code = (qs.get("code", ["2311110001"])[0] or "2311110001").strip()
                         if not LOOKUP_CODE_RE.match(code):
                             return self._send_json(400, {"error": "Mã sinh viên không hợp lệ."}, req_id)
+                        as_of_raw = (qs.get("as_of", [""])[0] or "").strip()
+                        try:
+                            as_of_dt = dt.date.fromisoformat(as_of_raw) if as_of_raw else dt.date.fromisoformat(REFERENCE_DATE)
+                        except ValueError:
+                            return self._send_json(400, {"error": "Tham số as_of phải đúng định dạng YYYY-MM-DD."}, req_id)
                         person = conn.execute(
                             """SELECT p.* FROM core_person p
                                JOIN core_identifier i ON i.person_id = p.person_id
@@ -2745,6 +3444,8 @@ def make_handler(db_path: Path):
                         idents = rows_to_dicts(
                             conn.execute("SELECT system_name, external_code FROM core_identifier WHERE person_id = ? ORDER BY system_name", (pid,)).fetchall()
                         )
+                        policies, holidays = load_policies_and_holidays(conn)
+                        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
                         scores_raw = conn.execute(
                             """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
                                       s.original_grade, s.published_at,
@@ -2756,16 +3457,7 @@ def make_handler(db_path: Path):
                                ORDER BY s.published_at DESC""",
                             (pid,),
                         ).fetchall()
-                        ref_dt = dt.date.fromisoformat(REFERENCE_DATE)
-                        scores = []
-                        for r in scores_raw:
-                            d = dict(r)
-                            pub = dt.date.fromisoformat(d["published_at"])
-                            deadline = add_working_days(pub, 5)
-                            d["eligible"] = ref_dt <= deadline
-                            d["deadline"] = deadline.isoformat()
-                            d["already_appealed"] = bool(d["already_appealed"])
-                            scores.append(d)
+                        scores = enrich_score_deadlines(scores_raw, grade_policy, holidays, as_of_dt)
                         appeals = rows_to_dicts(
                             conn.execute(
                                 """SELECT r.request_id, a.appeal_id, c.course_code, c.course_name,
@@ -2810,6 +3502,9 @@ def make_handler(db_path: Path):
                         return self._send_json(
                             200,
                             {
+                                "as_of": as_of_dt.isoformat(),
+                                "deadline_policy": grade_policy,
+                                "holidays": holidays,
                                 "person": dict(person),
                                 "student_code": code,
                                 "identifiers": idents,
@@ -2860,6 +3555,11 @@ def make_handler(db_path: Path):
                                 {"error": "Mã tra cứu chỉ được chứa chữ, số và ký tự . _ - (tối đa 64 ký tự)."},
                                 req_id,
                             )
+                        as_of_raw = (qs.get("as_of", [""])[0] or "").strip()
+                        try:
+                            as_of_dt = dt.date.fromisoformat(as_of_raw) if as_of_raw else dt.date.fromisoformat(REFERENCE_DATE)
+                        except ValueError:
+                            return self._send_json(400, {"error": "Tham số as_of phải đúng định dạng YYYY-MM-DD."}, req_id)
                         person = conn.execute(
                             """SELECT p.* FROM core_person p
                                JOIN core_identifier i ON i.person_id = p.person_id
@@ -2874,6 +3574,8 @@ def make_handler(db_path: Path):
                                 (person["person_id"],),
                             ).fetchall()
                         )
+                        policies, holidays = load_policies_and_holidays(conn)
+                        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
                         scores_raw = conn.execute(
                             """SELECT s.score_id, c.course_code, c.course_name, cs.term, s.exam_kind,
                                       s.original_grade, s.published_at,
@@ -2885,19 +3587,17 @@ def make_handler(db_path: Path):
                                ORDER BY s.published_at DESC""",
                             (person["person_id"],),
                         ).fetchall()
-                        ref_dt = dt.date.fromisoformat(REFERENCE_DATE)
-                        scores = []
-                        for r in scores_raw:
-                            d = dict(r)
-                            pub = dt.date.fromisoformat(d["published_at"])
-                            deadline = add_working_days(pub, 5)
-                            d["eligible"] = ref_dt <= deadline
-                            d["deadline"] = deadline.isoformat()
-                            d["already_appealed"] = bool(d["already_appealed"])
-                            scores.append(d)
+                        scores = enrich_score_deadlines(scores_raw, grade_policy, holidays, as_of_dt)
                         return self._send_json(
                             200,
-                            {"person": dict(person), "identifiers": idents, "scores": scores},
+                            {
+                                "as_of": as_of_dt.isoformat(),
+                                "deadline_policy": grade_policy,
+                                "holidays": holidays,
+                                "person": dict(person),
+                                "identifiers": idents,
+                                "scores": scores,
+                            },
                             req_id,
                         )
 
@@ -3025,7 +3725,7 @@ def make_handler(db_path: Path):
                         except ValueError as exc:
                             raise BadRequestError("submitted_date phải đúng định dạng YYYY-MM-DD.") from exc
                         sc = conn.execute(
-                            """SELECT s.student_id, cs.term FROM ug_exam_score s
+                            """SELECT s.student_id, cs.term, s.published_at FROM ug_exam_score s
                                JOIN ug_class_section cs ON cs.section_id = s.section_id
                                WHERE s.score_id = ?""",
                             (score_id,),
@@ -3034,6 +3734,9 @@ def make_handler(db_path: Path):
                             return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"}, req_id)
                         if sc["student_id"] != person["person_id"]:
                             return self._send_json(403, {"error": "Bạn chỉ có thể nộp phúc khảo cho điểm thi của chính mình."}, req_id)
+                        policies, holidays = load_policies_and_holidays(conn)
+                        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
+                        bd = compute_deadline_breakdown(sc["published_at"], grade_policy, holidays)
                         sql_preview = (
                             f"INSERT INTO fact_request(...) VALUES ({sc['student_id']}, 1, 8, '{sc['term']}', 'grade_appeal', 'received');\n"
                             f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (last_insert_rowid(), {score_id}, ..., '{sub_date}');"
@@ -3049,10 +3752,24 @@ def make_handler(db_path: Path):
                                 (rid, score_id, reason, sub_date),
                             )
                             conn.commit()
-                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid}, req_id)
+                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid, "deadline_date": bd["deadline_date"]}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
+                            msg = str(e)
+                            return self._send_json(
+                                400,
+                                {
+                                    "error": msg,
+                                    "detail": msg,
+                                    "policy_summary": grade_policy["policy_summary"],
+                                    "published_at": sc["published_at"],
+                                    "deadline_date": bd["deadline_date"],
+                                    "submitted_date": sub_date,
+                                    "skipped_dates": bd["skipped_dates"],
+                                    "sql": sql_preview,
+                                },
+                                req_id,
+                            )
 
                     if path == "/api/student/complaints":
                         if not is_migrated(conn):
@@ -3107,13 +3824,16 @@ def make_handler(db_path: Path):
                         except ValueError as exc:
                             raise BadRequestError("submitted_date phải đúng định dạng YYYY-MM-DD.") from exc
                         sc = conn.execute(
-                            """SELECT s.student_id, cs.term FROM ug_exam_score s
+                            """SELECT s.student_id, cs.term, s.published_at FROM ug_exam_score s
                                JOIN ug_class_section cs ON cs.section_id = s.section_id
                                WHERE s.score_id = ?""",
                             (score_id,),
                         ).fetchone()
                         if not sc:
                             return self._send_json(404, {"error": f"Không tìm thấy score_id={score_id}"}, req_id)
+                        policies, holidays = load_policies_and_holidays(conn)
+                        grade_policy = next((p for p in policies if p["policy_code"] == "grade_appeal"), policies[0])
+                        bd = compute_deadline_breakdown(sc["published_at"], grade_policy, holidays)
                         sql_preview = (
                             f"INSERT INTO fact_request(...) VALUES ({sc['student_id']}, 1, 8, '{sc['term']}', 'grade_appeal', 'received');\n"
                             f"INSERT INTO qc_grade_appeal(request_id, score_id, reason, submitted_date) VALUES (last_insert_rowid(), {score_id}, ..., '{sub_date}');"
@@ -3129,10 +3849,24 @@ def make_handler(db_path: Path):
                                 (rid, score_id, reason, sub_date),
                             )
                             conn.commit()
-                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid}, req_id)
+                            return self._send_json(200, {"request_id": rid, "appeal_id": cur2.lastrowid, "deadline_date": bd["deadline_date"]}, req_id)
                         except sqlite3.IntegrityError as e:
                             conn.rollback()
-                            return self._send_json(400, {"error": str(e), "sql": sql_preview}, req_id)
+                            msg = str(e)
+                            return self._send_json(
+                                400,
+                                {
+                                    "error": msg,
+                                    "detail": msg,
+                                    "policy_summary": grade_policy["policy_summary"],
+                                    "published_at": sc["published_at"],
+                                    "deadline_date": bd["deadline_date"],
+                                    "submitted_date": sub_date,
+                                    "skipped_dates": bd["skipped_dates"],
+                                    "sql": sql_preview,
+                                },
+                                req_id,
+                            )
 
                     if path.startswith("/api/requests/") and path.endswith("/forward"):
                         parts = path.split("/")

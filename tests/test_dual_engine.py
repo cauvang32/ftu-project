@@ -51,25 +51,68 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
         assert h_json["migrated"] is False
 
         ov = client.get("/api/overview").json()
-        assert ov["table_count"] == 20
+        assert ov["table_count"] == 22
         assert ov["request_count"] == 9
         assert ov["overdue_count"] == 3
         assert ov["evidence_count"] == 4
 
+        # T-07: Policies & holiday calendar endpoint
+        pol_res = client.get("/api/policies")
+        assert pol_res.status_code == 200
+        pol_json = pol_res.json()
+        assert len(pol_json["policies"]) >= 4
+        gp = next(p for p in pol_json["policies"] if p["policy_code"] == "grade_appeal")
+        assert gp["duration_days"] == 5 and gp["counting_mode"] == "working_days"
+        assert gp["exclude_weekends"] is True and gp["exclude_public_holidays"] is True
+        assert any(h["holiday_date"] == "2027-01-01" for h in pol_json["holidays"])
+
         erd = client.get("/api/erd").json()
         assert "erDiagram" in erd["mermaid"]
         assert "fact_request" in erd["mermaid"]
+        assert "core_holiday" in erd["mermaid"]
+        assert "core_deadline_policy" in erd["mermaid"]
 
         lk = client.get("/api/lookup", params={"code": "2311110001"})
         assert lk.status_code == 200
         lk_json = lk.json()
         assert lk_json["person"]["full_name"] == "Nguyễn Minh Anh"
-        assert len(lk_json["scores"]) == 2
+        assert lk_json["deadline_policy"]["policy_code"] == "grade_appeal"
+        assert len(lk_json["scores"]) == 3
+        by_sid = {s["score_id"]: s for s in lk_json["scores"]}
+        # T-01: Weekend-only window (2026-12-23 -> 2026-12-30)
+        assert by_sid[1]["deadline_date"] == "2026-12-30"
+        assert [x["date"] for x in by_sid[1]["skipped_dates"]] == ["2026-12-26", "2026-12-27"]
+        assert by_sid[1]["is_expired"] is False
+        # T-02: Holiday crossing (2026-12-29 -> 2027-01-06)
+        assert by_sid[8]["deadline_date"] == "2027-01-06"
+        assert [x["date"] for x in by_sid[8]["skipped_dates"]] == ["2027-01-01", "2027-01-02", "2027-01-03"]
+        assert by_sid[8]["is_before_publish"] is True
 
-        # Expired score (2026-12-01 vs 2026-12-26) -> blocked by 5 working-days trigger
+        # as_of query param verification (2027-01-06 eligible vs 2027-01-07 expired)
+        lk_jan6 = client.get("/api/lookup", params={"code": "2311110001", "as_of": "2027-01-06"}).json()
+        assert {s["score_id"]: s for s in lk_jan6["scores"]}[8]["eligible"] is True
+        lk_jan7 = client.get("/api/lookup", params={"code": "2311110001", "as_of": "2027-01-07"}).json()
+        assert {s["score_id"]: s for s in lk_jan7["scores"]}[8]["is_expired"] is True
+
+        # Expired score (2026-12-01 vs 2026-12-26) -> blocked by 5 working-days trigger with rich metadata
         expired = client.post("/api/appeals", json={"score_id": 2, "submitted_date": "2026-12-26"})
         assert expired.status_code == 400
-        assert "5 ngay lam viec" in expired.json()["error"]
+        exp_json = expired.json()
+        assert "5 ngay lam viec" in exp_json["error"]
+        assert exp_json["detail"] == exp_json["error"]
+        assert exp_json["published_at"] == "2026-12-01"
+        assert exp_json["deadline_date"] == "2026-12-08"
+        assert exp_json["submitted_date"] == "2026-12-26"
+        assert exp_json["policy_summary"]
+        assert isinstance(exp_json["skipped_dates"], list)
+
+        # Holiday-extended score (2026-12-29): submit on 2027-01-07 blocked, submit on 2027-01-06 succeeds
+        hol_late = client.post("/api/appeals", json={"score_id": 8, "submitted_date": "2027-01-07"})
+        assert hol_late.status_code == 400
+        assert hol_late.json()["deadline_date"] == "2027-01-06"
+        hol_ok = client.post("/api/appeals", json={"score_id": 8, "submitted_date": "2027-01-06"})
+        assert hol_ok.status_code == 200
+        assert hol_ok.json()["deadline_date"] == "2027-01-06"
 
         # Valid score (2026-12-23 vs 2026-12-26) -> succeeds
         valid = client.post("/api/appeals", json={"score_id": 1, "submitted_date": "2026-12-26"})
@@ -103,13 +146,17 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
                 qr = client.get(f"/api/queries/{q['code']}")
                 assert qr.status_code == 200, (q["code"], qr.text)
                 assert qr.json()["row_count"] > 0
+                if q["code"] == "OP-01":
+                    first_row = qr.json()["rows"][0]
+                    assert "deadline_date" in first_row and "counting_rule" in first_row
 
         # Student portal pre-migration checks
         st_me = client.get("/api/student/me", params={"code": "2311110001"})
         assert st_me.status_code == 200
         st_json = st_me.json()
         assert st_json["person"]["full_name"] == "Nguyễn Minh Anh"
-        assert len(st_json["scores"]) == 2
+        assert st_json["deadline_policy"]["policy_code"] == "grade_appeal"
+        assert len(st_json["scores"]) == 3
         assert len(st_json["diplomas"]) == 1
         # Cross-student score ownership check (score_id=4 belongs to student 2) -> 403
         assert client.post("/api/student/appeals?code=2311110001", json={"score_id": 4, "submitted_date": "2026-12-26"}).status_code == 403
@@ -127,16 +174,16 @@ def _run_e2e_workflow(base_url: str, expected_engine: str):
         assert client.get("/api/student/me", params={"code": "2311110001"}).json()["complaints"]
         assert client.get("/api/queries/Q-06").json()["row_count"] == 2
 
-        # Sandbox 32-case self-test
+        # Sandbox 40-case self-test (32 core + 8 deadline policy T-01..T-06)
         tests_res = client.post("/api/tests")
         assert tests_res.status_code == 200
-        assert tests_res.json()["passed"] == 32
-        assert tests_res.json()["total"] == 32
+        assert tests_res.json()["passed"] == 40
+        assert tests_res.json()["total"] == 40
 
-        # Reset DB cleanly back to 20 tables & 9 requests
+        # Reset DB cleanly back to 22 tables & 9 requests
         assert client.post("/api/reset").status_code == 200
         ov_after = client.get("/api/overview").json()
-        assert ov_after["table_count"] == 20
+        assert ov_after["table_count"] == 22
         assert ov_after["request_count"] == 9
 
 
@@ -167,6 +214,7 @@ def _assert_iso_security_controls(base_url: str):
 
         # 2. Strict input validation & injection / payload-size resistance
         assert client.get("/api/lookup", params={"code": "' OR 1=1;--"}).status_code in (400, 422)
+        assert client.get("/api/lookup", params={"code": "2311110001", "as_of": "not-a-date"}).status_code in (400, 422)
         assert client.get("/api/queries/OP-01;DROP").status_code in (400, 404, 422)
         assert client.post("/api/appeals", json={"score_id": 1, "submitted_date": "not-a-date"}).status_code in (400, 422)
         assert client.post("/api/appeals", json={"score_id": 1, "extra_field": "bad"}).status_code in (400, 422)
@@ -185,7 +233,7 @@ def test_local_sqlite_cli_32_checks():
         check=False,
     )
     assert res.returncode == 0, res.stdout + "\n" + res.stderr
-    assert "32/32 PASS" in res.stdout
+    assert "40/40 PASS" in res.stdout
 
 
 def test_local_sqlite_erd_generation(tmp_path):
@@ -248,7 +296,7 @@ def test_bulk_generator_sqlite_verify_and_indexes(tmp_path, scale):
         check=False,
     )
     assert res.returncode == 0, res.stdout + "\n" + res.stderr
-    assert "34/34 PASS" in res.stdout
+    assert "40/40 PASS" in res.stdout
     assert "USING INDEX ix_fact_req_person_term" in res.stdout
     assert "USING COVERING INDEX ix_fact_req_status_type" in res.stdout
     assert "USING INDEX ix_coord_due" in res.stdout
@@ -309,7 +357,7 @@ def test_cross_engine_schema_and_static_parity():
         "\n".join([mac_mod.SQL_CORE, mac_mod.SQL_EXTERNAL, mac_mod.SQL_QC, mac_mod.SQL_MIGRATION_001])
     )
 
-    assert len(pg_tbls) == 21
+    assert len(pg_tbls) == 23
     assert set(pg_tbls) == set(sq_tbls)
     for t in pg_tbls:
         assert pg_tbls[t] == sq_tbls[t], f"Column mismatch on {t}"
@@ -531,18 +579,26 @@ def _assert_postgres_redis_cache(base_url: str):
         assert q2.status_code == 200
         assert q2.headers.get("x-cache") == "HIT"
 
+        p1 = client.get("/api/policies")
+        assert p1.status_code == 200
+        assert p1.headers.get("x-cache") == "MISS"
+        p2 = client.get("/api/policies")
+        assert p2.status_code == 200
+        assert p2.headers.get("x-cache") == "HIT"
+        assert p2.json() == p1.json()
+
         # Mutation must immediately invalidate versioned cache
         assert client.post("/api/migrate").status_code == 200
         ov3 = client.get("/api/overview")
         assert ov3.status_code == 200
         assert ov3.headers.get("x-cache") == "MISS"
-        assert ov3.json()["table_count"] == 21
+        assert ov3.json()["table_count"] == 23
 
         assert client.post("/api/reset").status_code == 200
         ov4 = client.get("/api/overview")
         assert ov4.status_code == 200
         assert ov4.headers.get("x-cache") == "MISS"
-        assert ov4.json()["table_count"] == 20
+        assert ov4.json()["table_count"] == 22
 
 
 @pytest.mark.skipif(not _docker_server_ready(), reason="PostgreSQL Docker server not running on :8313")
