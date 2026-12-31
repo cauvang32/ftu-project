@@ -28,7 +28,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --upgrade pip pytest httpx pyyaml -r server-postgres/app/requirements.txt
 
-      - name: Run 32-case Local SQLite CLI self-test
+      - name: Run 40-case Local SQLite CLI self-test
         run: .venv/bin/python local-sqlite/ftu_qc_mac_x86.py --test
 
       - name: Run Bulk Generator verify & EXPLAIN benchmark (medium)
@@ -76,7 +76,7 @@ jobs:
             sleep 2
           done
 
-      - name: Run 32-case PostgreSQL Sandbox Auto-Test CLI
+      - name: Run 40-case PostgreSQL Sandbox Auto-Test CLI
         working-directory: server-postgres
         run: docker compose exec -T web python /tests/run_checks.py
 

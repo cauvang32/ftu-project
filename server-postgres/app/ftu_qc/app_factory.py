@@ -61,7 +61,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="FTU · Phòng Quản lý chất lượng và Tuân thủ (TINE313)",
         description="API chuẩn 3NF cho Phòng Quản lý chất lượng và Tuân thủ (FTU) — PostgreSQL + FastAPI",
-        version="2.0.0",
+        version="2.1.0",
         docs_url="/docs" if ENABLE_DOCS else None,
         redoc_url="/redoc" if ENABLE_DOCS else None,
         openapi_url="/openapi.json" if ENABLE_DOCS else None,

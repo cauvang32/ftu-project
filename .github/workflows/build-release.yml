@@ -61,7 +61,7 @@ jobs:
           echo "$ARCHS" | grep -q "x86_64"
           echo "$ARCHS" | grep -q "arm64"
 
-      - name: Smoke-test native arm64 slice (32 checks + ERD)
+      - name: Smoke-test native arm64 slice (40 checks + ERD)
         run: |
           arch -arm64 ./dist/ftu-qc-demo --test
           arch -arm64 ./dist/ftu-qc-demo --erd --db /tmp/erd_arm64.db > /tmp/erd.mmd
@@ -92,7 +92,7 @@ jobs:
           name: ftu-qc-demo-macos-universal2
           path: dist
 
-      - name: Verify binary runs natively on macOS x86_64 (32/32 PASS)
+      - name: Verify binary runs natively on macOS x86_64 (40/40 PASS)
         run: |
           echo "Runner arch: $(uname -m)"
           test "$(uname -m)" = "x86_64"
@@ -128,7 +128,7 @@ jobs:
             --name ftu-qc-demo-windows-x64 `
             local-sqlite/ftu_qc_mac_x86.py
 
-      - name: Smoke-test Windows x64 binary (32 checks + SHA256)
+      - name: Smoke-test Windows x64 binary (40 checks + SHA256)
         shell: pwsh
         run: |
           .\dist\ftu-qc-demo-windows-x64.exe --test
@@ -190,6 +190,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          generate_release_notes: true
           files: |
             dist/ftu-qc-demo-macos-universal2
             dist/ftu-qc-demo-macos-universal2.sha256
